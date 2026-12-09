@@ -61,6 +61,10 @@ const fechaDeEstado = (solicitud, estado) => (solicitud.historial ?? []).find((h
 export const envioDeContrato = (solicitud) =>
   [...(solicitud.historial ?? [])].reverse().find((h) => h.evento === "CONTRATO_ENVIADO") ?? null;
 
+// HU-2.8-01 · La persona beneficiaria firmó en línea su contrato (botón en "Mis solicitudes"), o null
+export const firmaDeContrato = (solicitud) =>
+  (solicitud.historial ?? []).find((h) => h.evento === "CONTRATO_FIRMADO_BENEFICIARIO") ?? null;
+
 // HU-2.5-01 · Personas beneficiarias: solicitudes en estado BENEFICIARIO en la base de datos.
 // Django solo deja llegar ahí con ventanilla aceptada → dictamen jurídico favorable → listado definitivo,
 // así que no hace falta revisar las tres condiciones otra vez: el estado ya las garantiza.
@@ -91,6 +95,7 @@ export function beneficiariosDe(convocatorias, solicitudes) {
           listado: s.fechaAprobacionComite,
         },
         envio: envioDeContrato(s),
+        firmaBeneficiario: firmaDeContrato(s),
       };
     })
     .sort((a, b) => a.folioProyecto.localeCompare(b.folioProyecto));

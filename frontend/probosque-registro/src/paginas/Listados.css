@@ -194,3 +194,8 @@
 .li-prioridad .li-acciones {
   justify-content: flex-end;
 }
+
+/* Factibles que llegaron después de aprobar el listado */
+.li-tardias {
+  margin-block: 8px 24px;
+}

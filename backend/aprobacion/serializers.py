@@ -2,7 +2,7 @@ from rest_framework import serializers
 
 from registro.serializers import ReglasDelModeloMixin
 
-from .models import Contrato, CuentaBancaria, Dictamen, Formalizacion, Listado, Sustitucion
+from .models import Contrato, CuentaBancaria, Dictamen, FirmaContrato, Formalizacion, Listado, Sustitucion
 
 
 class AprobadaSerializer(serializers.Serializer):
@@ -165,3 +165,22 @@ class SustitucionSerializer(serializers.ModelSerializer):
         model = Sustitucion
         fields = ['id', 'tipo', 'sale', 'folio_sale', 'entra', 'folio_entra', 'nueva_titular', 'monto', 'acuerdo', 'fecha']
         read_only_fields = ['fecha']
+
+
+class FirmaContratoSerializer(serializers.ModelSerializer):
+    """HU-2.8-01 · Contrato de adhesión que firma la persona beneficiaria. contrato = URL del PDF enviado."""
+    folio_proyecto = serializers.CharField(source='solicitud.folio_proyecto', read_only=True)
+    fecha_limite_firma = serializers.DateField(source='solicitud.fecha_limite_firma', read_only=True)
+
+    class Meta:
+        model = FirmaContrato
+        fields = ['numero', 'folio_proyecto', 'contrato', 'enviado_el', 'firmado_el', 'huella', 'fecha_limite_firma']
+
+
+class FirmarContratoSerializer(serializers.Serializer):
+    acepto = serializers.BooleanField(help_text='La persona marcó "Leí el contrato y acepto sus términos".')
+
+    def validate_acepto(self, valor):
+        if not valor:
+            raise serializers.ValidationError('Marca que leíste el contrato y aceptas sus términos.')
+        return valor

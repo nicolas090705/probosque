@@ -54,3 +54,26 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* HU-2.8-01 · Firma del contrato de adhesión en línea */
+.fc-pdf {
+  width: 100%;
+  height: min(70vh, 640px);
+  margin-block: 12px 4px;
+  border: 1px solid var(--linea);
+  border-radius: 10px;
+}
+
+.fc-firma {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.fc-acepto {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}

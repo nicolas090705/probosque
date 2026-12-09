@@ -118,6 +118,11 @@ export default function Formalizacion() {
                             <span className="app-etiqueta">Firmado el {fechaLarga(formalizacion.firmadoEl)}</span>
                             <small>Obligaciones hasta el {fechaLarga(formalizacion.fechaLimite)}</small>
                           </>
+                        ) : f.firmaBeneficiario ? (
+                          <>
+                            <span className="app-etiqueta">Firmado por la persona beneficiaria</span>
+                            <small>El {fechaLarga(f.firmaBeneficiario.fecha)} · falta formalizar</small>
+                          </>
                         ) : (
                           <span className="app-etiqueta app-etiqueta--alerta">Por formalizar</span>
                         )}
@@ -150,10 +155,12 @@ export default function Formalizacion() {
 
 // Formulario de una fila: soportes del expediente (contrato enviado y datos bancarios) y los datos de la firma
 function EditorFormalizacion({ fila, formalizacion, onCancelar, onGuardada }) {
-  const { soportesDeFormalizacion, registrarFormalizacion } = useAlmacen();
+  const { soportesDeFormalizacion, firmaContratoDe, registrarFormalizacion } = useAlmacen();
   const [cuenta, setCuenta] = useState(undefined); // undefined = cargando · null = sin datos bancarios
+  const [firma, setFirma] = useState(null); // firma en línea de la persona beneficiaria (HU-2.8-01)
   const [datos, setDatos] = useState({
-    firmadoEl: formalizacion?.firmadoEl ?? "",
+    // Si la persona ya firmó en línea, la fecha de firma es la suya
+    firmadoEl: formalizacion?.firmadoEl ?? fila.firmaBeneficiario?.fecha ?? "",
     fechaLimite: formalizacion?.fechaLimite ?? "",
     causaFirmaTardia: formalizacion?.causaFirmaTardia ?? "",
   });
@@ -165,6 +172,9 @@ function EditorFormalizacion({ fila, formalizacion, onCancelar, onGuardada }) {
 
   useEffect(() => {
     let vigente = true;
+    firmaContratoDe(fila.id)
+      .then((f) => vigente && setFirma(f))
+      .catch(() => {}); // sin firma en línea se sigue como antes: se sube el contrato firmado
     soportesDeFormalizacion(fila.id)
       .then((c) => vigente && setCuenta(c))
       .catch((e) => vigente && (setCuenta(null), setError(e.message)));
@@ -175,11 +185,14 @@ function EditorFormalizacion({ fila, formalizacion, onCancelar, onGuardada }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fila.id]);
 
+  // Firmado en línea con su PDF: el contrato firmado es ese, no hace falta subirlo
+  const firmadoEnLinea = Boolean(firma?.firmadoEl && firma.contratoUrl);
+
   const guardar = async (e) => {
     e.preventDefault();
     const nuevos = validarFormalizacion(
       { ...datos, contratoFirmado: archivo[0] },
-      { envio: fila.envio.fecha, hoy, yaTieneArchivo: Boolean(formalizacion), limiteFirma: fila.fechaLimiteFirma }
+      { envio: fila.envio.fecha, hoy, yaTieneArchivo: Boolean(formalizacion) || firmadoEnLinea, limiteFirma: fila.fechaLimiteFirma }
     );
     setErrores(nuevos);
     if (Object.keys(nuevos).length) return;
@@ -212,6 +225,25 @@ function EditorFormalizacion({ fila, formalizacion, onCancelar, onGuardada }) {
             <dd>{numeroContrato(fila.folioProyecto)}</dd>
             <dt>Enviado al beneficiario</dt>
             <dd>{fechaLarga(fila.envio.fecha)}</dd>
+            <dt>Firma de la persona beneficiaria</dt>
+            <dd>
+              {firma?.firmadoEl ? (
+                <>
+                  <span className="app-etiqueta">Firmado en línea</span>{" "}
+                  {new Date(firma.firmadoEl).toLocaleString("es-MX", { dateStyle: "long", timeStyle: "short" })}
+                  {firma.contratoUrl && (
+                    <>
+                      {" · "}
+                      <a href={firma.contratoUrl} target="_blank" rel="noreferrer">Ver contrato firmado</a>
+                    </>
+                  )}
+                  <br />
+                  <small className="fo-nota">Huella SHA-256: <code>{firma.huella}</code></small>
+                </>
+              ) : (
+                "Todavía no firma en línea (puede firmar en la Delegación y subes el contrato escaneado)"
+              )}
+            </dd>
             {formalizacion && (
               <>
                 <dt>Contrato firmado</dt>
@@ -281,7 +313,7 @@ function EditorFormalizacion({ fila, formalizacion, onCancelar, onGuardada }) {
             {errores.fechaLimite && <small className="fo-error">{errores.fechaLimite}</small>}
           </div>
           <div className="app-campo fo-ancho">
-            <label htmlFor="fo-contrato">Contrato firmado (PDF)</label>
+            <label htmlFor="fo-contrato">Contrato firmado (PDF){firmadoEnLinea && " · opcional"}</label>
             <ZonaArchivo
               id="fo-contrato"
               archivos={archivo}
@@ -290,7 +322,9 @@ function EditorFormalizacion({ fila, formalizacion, onCancelar, onGuardada }) {
               texto={
                 formalizacion
                   ? `Actual: ${formalizacion.contratoFirmadoNombre}. Arrastra otro para reemplazarlo`
-                  : "Arrastra aquí el contrato firmado y escaneado, o haz clic para elegirlo"
+                  : firmadoEnLinea
+                    ? "Opcional: la persona firmó en línea y se usa ese contrato. Arrastra otro solo si quieres reemplazarlo"
+                    : "Arrastra aquí el contrato firmado y escaneado, o haz clic para elegirlo"
               }
               onCambiar={setArchivo}
             />

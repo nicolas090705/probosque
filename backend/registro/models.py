@@ -402,7 +402,8 @@ class Documento(models.Model):
 
     solicitud = models.ForeignKey(Solicitud, on_delete=models.CASCADE, related_name='documentos')
     tipo = models.CharField(max_length=50)  # id del campo en el formulario: 'curp', 'validacionSig'...
-    archivo = models.FileField(upload_to='solicitudes/%Y/%m/')
+    # React lo sube con el nombre del requisito y el folio ("Identificación oficial PEG-2026-0001.pdf"): 255 caracteres
+    archivo = models.FileField(upload_to='solicitudes/%Y/%m/', max_length=255)
     fecha_carga = models.DateTimeField(auto_now_add=True)
 
     TIPO_POLIGONO = 'validacionSig'  # id del campo "Validación de polígonos (SIG)" en React

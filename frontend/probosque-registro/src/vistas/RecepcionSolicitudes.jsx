@@ -12,7 +12,9 @@ export function GrupoExpedientes({ id, titulo, vacio, expedientes, seleccionadaI
       <h2 className="ps-grupo-titulo" id={id}>
         {titulo} <span>{expedientes.length}</span>
       </h2>
-      <ul className="ps-lista">
+      {/* Altura limitada: con muchas solicitudes la lista se desplaza por dentro y no empuja el expediente.
+          tabIndex permite desplazarla con el teclado (flechas) al enfocarla. */}
+      <ul className="ps-lista" tabIndex={expedientes.length > 4 ? 0 : undefined} aria-labelledby={id}>
         {expedientes.length === 0 ? (
           <li className="ps-lista-vacia">{vacio}</li>
         ) : (

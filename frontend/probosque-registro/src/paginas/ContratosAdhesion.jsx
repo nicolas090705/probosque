@@ -154,7 +154,9 @@ export default function ContratosAdhesion() {
                       </td>
                       <td className="li-numero">{f.monto > 0 ? pesos(f.monto) : "Solo planta"}</td>
                       <td>
-                        {f.envio ? (
+                        {f.firmaBeneficiario ? (
+                          <span className="app-etiqueta">Firmado por la persona el {fechaLarga(f.firmaBeneficiario.fecha)}</span>
+                        ) : f.envio ? (
                           <span className="app-etiqueta">Enviado el {fechaLarga(f.envio.fecha)}</span>
                         ) : (
                           <span className="app-etiqueta app-etiqueta--cerrada">Sin enviar</span>

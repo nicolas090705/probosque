@@ -66,3 +66,11 @@ export function asignarPresupuesto(solicitudes, techo) {
 // Folio de proyecto de las solicitudes aprobadas: PS-2026-P001, PS-2026-P002...
 export const folioProyecto = (siglas, ejercicio, consecutivo) =>
   `${siglas}-${ejercicio}-P${String(consecutivo).padStart(3, "0")}`;
+
+// Factibles que llegaron después de aprobar el listado: no están en la foto del listado definitivo.
+// Quedan en lista de espera (RO 8.1.2): el Comité puede reabrir el listado o usarlas en una sustitución (RO 10.2 b).
+//   preliminar: factibles de hoy, ya ordenadas por prioridad · filasAprobadas: foto guardada al aprobar
+export function factiblesTardias(preliminar, filasAprobadas = []) {
+  const enListado = new Set(filasAprobadas.map((f) => f.id));
+  return preliminar.filter((s) => !enListado.has(s.id));
+}
