@@ -9,12 +9,12 @@
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q, Sum
 from django.utils import timezone
 
 from aprobacion.models import CuentaBancaria, superficie_solicitada
-from registro.apoyos import PROGRAMA_MFS
+from registro.apoyos import MINIMO_EJECUCION_PS, PROGRAMA_MFS, PROGRAMA_PS, PROGRAMA_RHF, ajuste_ps
 from registro.models import Solicitud
 from registro.validadores import clabe_valida
 from seguimiento.models import Inspeccion, Reporte, es_pdf, formalizacion_de
@@ -59,7 +59,18 @@ def esquemas_de(solicitud):
         hectareas = contrato.superficie if contrato else superficie_solicitada(solicitud)
         if hectareas is not None and hectareas <= 5:
             return [{'clave': 'UNICO', 'nombre': 'Pago único (5 ha o menos)', 'montos': [total]}]
-    return [{'clave': '70-30', 'nombre': 'Dos ministraciones (70% y 30%)', 'montos': _repartir(total, [70, 30])}]
+    montos = _repartir(total, [70, 30])
+    if clave == PROGRAMA_RHF:
+        # RO RHF 7.2: la segunda es el 30% "o en su caso la parte proporcional del porcentaje realizado". Si la
+        # Delegación ya verificó con ajuste (HU-5.2-01), el esquema nace ajustado; con 70% exacto no hay segunda.
+        from cierre.models import VerificacionFinal  # aquí adentro: cierre importa finanzas
+        verificacion = VerificacionFinal.objects.filter(solicitud=solicitud, resultado='CUMPLE',
+                                                        monto_final__isnull=False).first()
+        if verificacion is not None and verificacion.monto_final < total:
+            segunda = max(Decimal(0), verificacion.monto_final - montos[0])
+            return [{'clave': '70-30', 'nombre': f'70% y la parte proporcional de lo realizado ({float(verificacion.porcentaje):g}%)',
+                     'montos': [montos[0], segunda] if segunda > 0 else [montos[0]]}]
+    return [{'clave': '70-30', 'nombre': 'Dos ministraciones (70% y 30%)', 'montos': montos}]
 
 
 # ---------- HU-4.1-01 a HU-4.1-04 · Ministraciones ----------
@@ -67,7 +78,7 @@ def esquemas_de(solicitud):
 class Ministracion(models.Model):
     """Una entrega del apoyo económico. El Comité las crea todas juntas al asignar el esquema (HU-4.1-01);
     después cada una avanza sola:
-      PROGRAMADA  → Servicios Ambientales integra los soportes de la solicitud de cheque y la turna (HU-4.1-02)
+      PROGRAMADA  → el Área Responsable del Programa integra los soportes de la solicitud de cheque y la turna (HU-4.1-02)
       EN_TRAMITE  → Finanzas emite el cheque o el depósito y registra la operación (HU-4.1-03)
       PAGADA      → la Ventanilla avisa a la persona que su pago está disponible (HU-4.1-04, notificada_el)"""
 
@@ -87,7 +98,7 @@ class Ministracion(models.Model):
     monto = models.DecimalField(max_digits=12, decimal_places=2)
     estado = models.CharField(max_length=10, choices=Estado.choices, default=Estado.PROGRAMADA)
     asignada_el = models.DateField(default=timezone.localdate)
-    # HU-4.1-02: Servicios Ambientales turnó la solicitud de cheque con sus soportes a Finanzas
+    # HU-4.1-02: el Área Responsable del Programa turnó la solicitud de cheque con sus soportes a Finanzas
     turnada_el = models.DateField(null=True, blank=True)
     # HU-4.1-03: la operación que registra Finanzas
     forma_pago = models.CharField(max_length=15, choices=FormaPago.choices, blank=True)
@@ -139,7 +150,11 @@ class Ministracion(models.Model):
         if clave == PROGRAMA_PEG and not solicitud.reportes.filter(tipo=Reporte.Tipo.PERIODICO).exists():
             # RO PEG 7.2.1: el apoyo se entrega "previa entrega de reportes mensuales"
             motivos.append('La persona Guardabosque todavía no entrega reportes mensuales (RO PEG 7.2.1).')
-        if (self.es_ultima and self.numero > 1 and clave not in (PROGRAMA_PEG, PROGRAMA_MFS)
+        if self.es_ultima and self.numero > 1 and clave == PROGRAMA_RHF:
+            motivos += motivos_segunda_rhf(self)
+        elif self.es_ultima and self.numero > 1 and clave == PROGRAMA_PS:
+            motivos += motivos_segunda_ps(self)
+        elif (self.es_ultima and self.numero > 1 and clave not in (PROGRAMA_PEG, PROGRAMA_MFS)
                 and not solicitud.inspecciones.filter(obligacion=Inspeccion.Obligacion.FINAL,
                                                       resultado=Inspeccion.Resultado.CUMPLE).exists()):
             # La segunda (30%) se paga al concluir las actividades, con el Informe Final de Actividades revisado
@@ -180,6 +195,84 @@ class Ministracion(models.Model):
             raise ValidationError(errores)
 
 
+def motivos_segunda_rhf(ministracion):
+    """RO RHF 10.1 n, o y t: la segunda ministración se tramita después del aviso de término (informe final) y de la
+    verificación final en campo de la Delegación (HU-5.2-01), ya con el monto ajustado al porcentaje realizado
+    (RO 7.2; lo ajusta la verificación al firmarse). Si no cumple, no se paga y procede el reintegro (RO 8.1.9 c)."""
+    from cierre.models import VerificacionFinal  # aquí adentro: cierre importa finanzas
+    solicitud = ministracion.solicitud
+    verificacion = VerificacionFinal.objects.filter(solicitud=solicitud).first()
+    if verificacion is not None and verificacion.resultado != VerificacionFinal.Resultado.CUMPLE:
+        return [f'La verificación final no cumple ({verificacion.resultado_texto.lower()}): no se paga la segunda '
+                'ministración y procede el reintegro (RO RHF 8.1.9 c), que gestiona la Unidad Jurídica (HU-4.2-01). '
+                'Si la persona termina dentro del plazo, la Delegación puede registrar una nueva visita.']
+    motivos = []
+    if not solicitud.reportes.filter(tipo=Reporte.Tipo.FINAL).exists():
+        motivos.append('Falta el aviso de término de actividades del beneficiario (informe final, RO RHF 10.1 t).')
+    if verificacion is None:
+        motivos.append('Falta la verificación final en campo de la Delegación Regional (HU-5.2-01, RO RHF 10.1 n).')
+    return motivos
+
+
+def verificacion_ps(solicitud):
+    """Plantaciones: la verificación final en campo más reciente (evaluación final de HU-3.2-01), o None."""
+    return solicitud.inspecciones.filter(obligacion=Inspeccion.Obligacion.FINAL).order_by('-fecha', '-id').first()
+
+
+def segunda_ajustada_ps(ministracion):
+    """Plantaciones: monto de la segunda ministración según lo ejecutado en campo (RO PS 7.2: "el 30% o en su
+    caso la parte proporcional del porcentaje realizado"). Apoyo final = monto aprobado × porcentaje ejecutado;
+    la segunda es lo que falta después de lo ya pagado. None si todavía no hay verificación que cumple."""
+    solicitud = ministracion.solicitud
+    verificacion = verificacion_ps(solicitud)
+    if (verificacion is None or verificacion.resultado != Inspeccion.Resultado.CUMPLE
+            or verificacion.porcentaje_ejecutado is None):
+        return None
+    final = ajuste_ps(solicitud.monto_aprobado, verificacion.porcentaje_ejecutado)
+    if final is None:
+        return None
+    return min(ministracion.monto, max(Decimal(0), final - total_pagado(solicitud)))
+
+
+def motivos_segunda_ps(ministracion):
+    """Plantaciones: la segunda ministración se tramita con la verificación en campo de la Delegación
+    (RO PS 10.1 m y n). Con menos del 70% ejecutado o la planta concentrada no se paga: procede el reintegro
+    (RO 7.2 criterios generales 9 y 10, y 8.1.9 c)."""
+    verificacion = verificacion_ps(ministracion.solicitud)
+    if verificacion is None:
+        return ['Falta la verificación final en campo de la Delegación (evaluación final, HU-3.2-01; RO PS 10.1 m).']
+    if verificacion.resultado != Inspeccion.Resultado.CUMPLE:
+        ejecutado = verificacion.porcentaje_ejecutado
+        if ejecutado is not None and ejecutado < MINIMO_EJECUCION_PS:
+            causa = f'se ejecutó el {float(ejecutado):g}% de la superficie (menos del {float(MINIMO_EJECUCION_PS):g}%)'
+        elif verificacion.planta_distribuida is False:
+            causa = 'la planta no se distribuyó en el total de la superficie asignada'
+        else:
+            causa = 'la verificación final no cumple'
+        return [f'No procede la segunda ministración: {causa}. Corresponde el reintegro que notifica '
+                'la Unidad Jurídica (RO PS 8.1.9 c; HU-4.2-01).']
+    if segunda_ajustada_ps(ministracion) == 0:
+        return [f'Se ejecutó el {float(verificacion.porcentaje_ejecutado):g}% de la superficie: el apoyo ajustado ya se '
+                'cubrió con la primera ministración; no hay segunda ministración que tramitar (RO PS 7.2).']
+    return []
+
+
+def ajustar_segunda_ps(ministracion):
+    """Al turnar la segunda ministración de Plantaciones, su monto se ajusta a lo ejecutado en campo.
+    Regresa el texto para el historial, o '' si no hubo ajuste (otro programa, o se ejecutó el 100%)."""
+    if not (ministracion.es_ultima and ministracion.numero > 1
+            and ministracion.solicitud.convocatoria.programa.clave == PROGRAMA_PS):
+        return ''
+    ajustado = segunda_ajustada_ps(ministracion)
+    if ajustado is None or ajustado == ministracion.monto:
+        return ''
+    anterior, ministracion.monto = ministracion.monto, ajustado
+    ministracion.save(update_fields=['monto'])
+    ejecutado = verificacion_ps(ministracion.solicitud).porcentaje_ejecutado
+    return (f' El monto se ajustó de ${anterior:,.2f} a ${ajustado:,.2f} porque se ejecutó el {float(ejecutado):g}% '
+            'de la superficie (parte proporcional, RO PS 7.2).')
+
+
 def asignar_esquema(solicitud, clave):
     """HU-4.1-01: crea las ministraciones del esquema elegido. Si ya tenía uno y ninguna ministración ha
     avanzado (sin soportes ni trámite), lo reemplaza. Regresa la lista de ministraciones creadas."""
@@ -187,6 +280,10 @@ def asignar_esquema(solicitud, clave):
         raise ValidationError('Las ministraciones se asignan a personas beneficiarias con monto aprobado por el Comité.')
     if formalizacion_de(solicitud) is None:
         raise ValidationError('Primero se formaliza el contrato de adhesión (HU-2.8-01): el pago empieza después de la firma.')
+    if solicitud.convocatoria.programa.clave == PROGRAMA_PS and solicitud.monto_aprobado == 0:
+        # RO PS 7.2, concepto III: "No se otorgará recurso económico"; solo planta y acompañamiento técnico
+        raise ValidationError('El Mantenimiento de Plantaciones Navideñas no recibe recurso económico (RO PS 7.2, '
+                              'concepto III): no hay ministraciones que asignar; el apoyo es la planta.')
     esquema = next((e for e in esquemas_de(solicitud) if e['clave'] == clave), None)
     if esquema is None:
         raise ValidationError({'esquema': 'Ese esquema no aplica a este programa.'})
@@ -204,7 +301,7 @@ def asignar_esquema(solicitud, clave):
 # ---------- HU-4.1-02 · Soportes de la solicitud de cheque ----------
 
 class SoporteMinistracion(models.Model):
-    """Documentación comprobatoria que integra el Departamento de Servicios Ambientales para tramitar el pago.
+    """Documentación comprobatoria que integra el Área Responsable del Programa (RO RHF 10.1 l y o) para tramitar el pago.
     El contrato firmado y el estado de cuenta ya están en el expediente (HU-2.8-01 y HU-2.9-01): no se repiten.
     Por definir: la lista oficial de soportes; por ahora se piden la solicitud de cheque y el recibo."""
 
@@ -251,7 +348,8 @@ class Reintegro(models.Model):
     del Comité (RO PEG 8.1.9.3). Lleva la cuenta bancaria de PROBOSQUE que da la Dirección de Administración y
     Finanzas. Con una determinación autorizada se registra el bloqueo: la persona no puede volver a postularse
     (RO, requisitos: no tener reintegros pendientes de convocatorias anteriores).
-    Por definir: registrar que la persona ya devolvió el dinero; por ahora el bloqueo se quita en el admin."""
+    El bloqueo es el "Listado de Personas Beneficiarias Incumplidas". Para salir de él (RO PS 8.1.9, últimos
+    párrafos): 1) se registra la devolución, 2) la persona presenta un escrito libre y 3) el Comité lo aprueba."""
 
     class Causa(models.TextChoices):
         INCUMPLIMIENTO = 'INCUMPLIMIENTO', 'Incumplimiento de las Reglas de Operación o del contrato'
@@ -273,6 +371,15 @@ class Reintegro(models.Model):
     # Bloqueo para nuevas postulaciones: solo con una determinación autorizada (acuerdo o resolución en PDF)
     bloqueo = models.BooleanField(default=False)
     determinacion = models.FileField(upload_to='reintegros/determinaciones/%Y/', blank=True)
+    # Devolución del dinero: la registra Finanzas o la Unidad Jurídica con el comprobante del depósito
+    devuelto_el = models.DateField(null=True, blank=True)
+    comprobante_devolucion = models.FileField(upload_to='reintegros/devoluciones/%Y/', blank=True)
+    # Salida del Listado de Personas Beneficiarias Incumplidas: escrito libre + acuerdo del Comité
+    exclusion_solicitada_el = models.DateField(null=True, blank=True)
+    escrito_exclusion = models.FileField(upload_to='reintegros/exclusiones/%Y/', blank=True)
+    exclusion_resuelta_el = models.DateField(null=True, blank=True)
+    exclusion_aprobada = models.BooleanField(null=True, blank=True)
+    acuerdo_exclusion = models.FileField(upload_to='reintegros/exclusiones/%Y/', blank=True)
 
     class Meta:
         ordering = ['-notificado_el', '-id']
@@ -303,6 +410,86 @@ class Reintegro(models.Model):
             errores['determinacion'] = 'La determinación debe ser un PDF.'
         if errores:
             raise ValidationError(errores)
+
+
+    @property
+    def situacion(self):
+        """En qué va el reintegro, en una palabra, para las pantallas."""
+        if self.exclusion_aprobada:
+            return 'EXCLUIDA'              # el Comité la sacó del Listado de Incumplidas
+        if self.exclusion_solicitada_el and self.exclusion_resuelta_el is None:
+            return 'EXCLUSION_SOLICITADA'  # espera el acuerdo del Comité
+        if self.devuelto_el:
+            return 'DEVUELTO'
+        return 'PENDIENTE'
+
+    # ----- HU-4.2-01 · Devolución y salida del Listado de Personas Beneficiarias Incumplidas -----
+
+    def registrar_devolucion(self, fecha, comprobante):
+        """La persona ya depositó el reintegro: se guarda la fecha y el comprobante. No quita el bloqueo:
+        para eso hace falta el escrito libre y el acuerdo del Comité (RO PS 8.1.9)."""
+        if self.devuelto_el:
+            raise ValidationError(f'La devolución ya se registró el {self.devuelto_el:%d/%m/%Y}.')
+        errores = {}
+        if fecha > timezone.localdate():
+            errores['devuelto_el'] = 'La fecha de la devolución no puede ser posterior a hoy.'
+        elif fecha < self.notificado_el:
+            errores['devuelto_el'] = f'La devolución no puede ser anterior al requerimiento ({self.notificado_el:%d/%m/%Y}).'
+        if not comprobante.name.lower().endswith(FORMATOS_SOPORTE):
+            errores['comprobante'] = 'El comprobante debe ser PDF, JPG o PNG.'
+        if errores:
+            raise ValidationError(errores)
+        self.devuelto_el, self.comprobante_devolucion = fecha, comprobante
+        with transaction.atomic():
+            self.save(update_fields=['devuelto_el', 'comprobante_devolucion'])
+            self.solicitud.anotar(
+                f'Se registró la devolución del reintegro de ${self.importe:,.2f} el {fecha:%d/%m/%Y}, con comprobante.'
+                + (' Sigue en el Listado de Personas Beneficiarias Incumplidas hasta que el Comité apruebe su salida.'
+                   if self.bloqueo else ''),
+                evento='REINTEGRO_DEVUELTO',
+            )
+
+    def solicitar_exclusion(self, escrito):
+        """La persona pide salir del Listado de Incumplidas con un escrito libre. Solo sin adeudo (RO PS 8.1.9:
+        "que no tengan adeudo con el Organismo"). En ningún caso reclama la ministración pendiente."""
+        if not self.bloqueo:
+            raise ValidationError('Esta persona no está en el Listado de Personas Beneficiarias Incumplidas.')
+        if not self.devuelto_el:
+            raise ValidationError('Primero se registra la devolución del reintegro: con adeudo no procede la salida '
+                                  'del Listado de Personas Beneficiarias Incumplidas (RO 8.1.9).')
+        if self.situacion == 'EXCLUSION_SOLICITADA':
+            raise ValidationError('Ya hay una solicitud de salida en espera del acuerdo del Comité.')
+        if not es_pdf(escrito):
+            raise ValidationError({'escrito': 'El escrito libre debe ser un PDF.'})
+        self.exclusion_solicitada_el, self.escrito_exclusion = timezone.localdate(), escrito
+        self.exclusion_resuelta_el = self.exclusion_aprobada = None
+        self.acuerdo_exclusion = ''
+        with transaction.atomic():
+            self.save()
+            self.solicitud.anotar(
+                'La persona presentó su escrito libre para salir del Listado de Personas Beneficiarias Incumplidas. '
+                'Lo resuelve el Comité; no puede reclamar la ministración pendiente (RO 8.1.9).',
+                evento='EXCLUSION_SOLICITADA',
+            )
+
+    def resolver_exclusion(self, aprobada, acuerdo):
+        """El Comité de Admisión y Seguimiento aprueba o niega la salida, con su acuerdo en PDF. Si la aprueba,
+        se quita el bloqueo y la persona puede volver a postularse."""
+        if self.situacion != 'EXCLUSION_SOLICITADA':
+            raise ValidationError('No hay una solicitud de salida pendiente de resolver.')
+        if not es_pdf(acuerdo):
+            raise ValidationError({'acuerdo': 'Adjunta el acuerdo del Comité en PDF.'})
+        self.exclusion_resuelta_el, self.exclusion_aprobada, self.acuerdo_exclusion = timezone.localdate(), aprobada, acuerdo
+        if aprobada:
+            self.bloqueo = False
+        with transaction.atomic():
+            self.save()
+            self.solicitud.anotar(
+                ('El Comité aprobó la salida del Listado de Personas Beneficiarias Incumplidas: se quita el bloqueo '
+                 'para nuevas postulaciones.') if aprobada else
+                'El Comité no aprobó la salida del Listado de Personas Beneficiarias Incumplidas: el bloqueo continúa.',
+                evento='EXCLUSION_RESUELTA',
+            )
 
 
 class SoporteReintegro(models.Model):

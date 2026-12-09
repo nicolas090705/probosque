@@ -3,11 +3,13 @@ import { nombrePrograma } from "../datos/catalogos";
 import ZonaArchivo from "../componentes/ZonaArchivo";
 import { useAlmacen } from "../estado/Almacen";
 import { useSesion } from "../estado/Sesion";
-import { compromisosDe, resultadoDe, selloCorto, validarVerificacion } from "../utilidades/cierre";
+import {
+  PORCENTAJE_MINIMO_RHF, calculoRhf, compromisosDe, resultadoDe, resultadoTextoRhf, selloCorto, validarVerificacion,
+} from "../utilidades/cierre";
 import { beneficiariosDe } from "../utilidades/contratos";
 import { actaVerificacionDe } from "../utilidades/documentos";
 import { descargarPdf } from "../utilidades/pdf";
-import { fechaLarga, hoyISO } from "../utilidades/reglas";
+import { fechaLarga, hoyISO, pesos } from "../utilidades/reglas";
 import { estaFormalizada } from "../utilidades/seguimiento";
 import "./Listados.css";
 import "./Contratos.css";
@@ -18,6 +20,9 @@ import "./Cierre.css";
 // Lista a las personas beneficiarias de la delegación con contrato formalizado. En la visita final se revisa
 // cada compromiso del contrato; el resultado sale de esa revisión y la Delegación lo firma digitalmente.
 // Con la verificación firmada que "cumple", la Instancia Ejecutora puede cerrar el expediente (HU-5.1-01).
+// Antes de mostrar el formulario se pide la guía a Django: si todavía no se puede verificar (por ejemplo, falta el
+// informe final) se dice qué falta y quién sigue. En Restauración la guía trae además los compromisos de la RO,
+// la superficie asignada y los plazos de la RO RHF 10.1 t, y se captura la superficie trabajada (RO 7.2 y 10.1 u).
 export default function VerificacionFinal() {
   const { usuario } = useSesion();
   const { solicitudes, convocatorias, cargando, leerVerificacionesFinales } = useAlmacen();
@@ -119,6 +124,12 @@ export default function VerificacionFinal() {
                         {v ? (
                           <>
                             <span className={`app-etiqueta ${v.resultado === "CUMPLE" ? "" : "app-etiqueta--alerta"}`}>{v.resultadoTexto}</span>
+                            {v.porcentaje !== null && (
+                              <small>
+                                {v.superficieTrabajada} de {v.superficieAsignada} ha trabajadas ({v.porcentaje}%)
+                                {v.montoFinal !== null ? ` · apoyo final ${pesos(v.montoFinal)}` : ""}
+                              </small>
+                            )}
                             <small>Visita del {fechaLarga(v.fecha)} · firmó {v.firmante}</small>
                             <small className="ci-sello" title={v.sello}>Sello {selloCorto(v.sello)}{v.selloValido ? "" : " · NO COINCIDE"}</small>
                           </>
@@ -159,10 +170,12 @@ export default function VerificacionFinal() {
 
 // Formulario de la visita: compromisos uno por uno, datos de la visita y quien firma
 function EditorVerificacion({ fila, anterior, firmanteSugerido, onCancelar, onFirmada }) {
-  const { firmarVerificacionFinal } = useAlmacen();
+  const { firmarVerificacionFinal, leerGuiaVerificacion } = useAlmacen();
+  const [guia, setGuia] = useState(null); // null = cargando
   const [datos, setDatos] = useState({
     fecha: "",
     compromisos: compromisosDe(fila.programa),
+    superficieTrabajada: "",
     observaciones: "",
     firmante: anterior?.firmante ?? firmanteSugerido,
     cargo: anterior?.cargo ?? "",
@@ -172,43 +185,105 @@ function EditorVerificacion({ fila, anterior, firmanteSugerido, onCancelar, onFi
   const [error, setError] = useState("");
   const [firmando, setFirmando] = useState(false);
   const hoy = hoyISO();
-  const resultado = resultadoDe(datos.compromisos);
+
+  useEffect(() => {
+    let vigente = true;
+    leerGuiaVerificacion(fila.id)
+      .then((g) => {
+        if (!vigente) return;
+        setGuia(g);
+        // Restauración: los compromisos salen de la RO RHF (Django sabe qué conceptos se verificaron en campo)
+        if (g.compromisos) setDatos((d) => ({ ...d, compromisos: g.compromisos.map((texto) => ({ texto, cumplido: null })) }));
+      })
+      .catch((e) => vigente && (setGuia({ motivo: "", compromisos: null }), setError(e.message)));
+    return () => {
+      vigente = false;
+    };
+    // Solo al abrir el formulario de esta fila
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fila.id]);
+
+  const rhf = Boolean(guia?.compromisos);
+  const calculo = rhf ? calculoRhf(datos, guia) : null;
+  const resultado = rhf ? calculo?.resultado ?? "" : resultadoDe(datos.compromisos);
+  const textoResultado = rhf
+    ? resultadoTextoRhf(calculo)
+    : resultado === "CUMPLE" ? "Cumple sus compromisos" : "No cumple sus compromisos";
 
   const marcar = (i, cumplido) =>
     setDatos({ ...datos, compromisos: datos.compromisos.map((c, j) => (j === i ? { ...c, cumplido } : c)) });
 
   const firmar = async (e) => {
     e.preventDefault();
-    const nuevos = validarVerificacion({ ...datos, acta: acta[0] }, { hoy });
+    const contexto = { hoy, superficieAsignada: rhf ? guia.superficieAsignada : undefined };
+    const nuevos = validarVerificacion({ ...datos, acta: acta[0], resultado }, contexto);
     setErrores(nuevos);
     if (Object.keys(nuevos).length) return;
     setFirmando(true);
     setError("");
     try {
-      onFirmada(await firmarVerificacionFinal(fila.id, { ...datos, resultado, acta: acta[0] ?? null }));
+      const enviar = { ...datos, resultado, acta: acta[0] ?? null, superficieTrabajada: rhf ? datos.superficieTrabajada : undefined };
+      onFirmada(await firmarVerificacionFinal(fila.id, enviar));
     } catch (e) {
       setError(e.message);
       setFirmando(false);
     }
   };
 
+  const encabezado = (
+    <header className="co-encabezado">
+      <div>
+        <h2 id="vf-titulo">Verificación técnica final</h2>
+        <p className="co-folio">{fila.folioProyecto} · {fila.nombre}</p>
+      </div>
+    </header>
+  );
+
+  if (guia === null) {
+    return (
+      <section className="app-panel co-editor" aria-labelledby="vf-titulo">
+        {encabezado}
+        <p className="app-aviso" role="status">Revisando qué necesita la visita...</p>
+      </section>
+    );
+  }
+
+  // Todavía no se puede verificar: se dice qué falta y quién lo hace, en lugar de un formulario que se rechazaría
+  if (guia.motivo) {
+    return (
+      <section className="app-panel co-editor" aria-labelledby="vf-titulo">
+        {encabezado}
+        <p className="app-aviso app-aviso--alerta" role="alert">{guia.motivo}</p>
+        <div className="fo-acciones">
+          <button type="button" className="app-boton" onClick={onCancelar}>Cerrar</button>
+        </div>
+      </section>
+    );
+  }
+
+  const fueraDePlazo = rhf && guia.fechaLimiteVerificacion && hoy > guia.fechaLimiteVerificacion;
+
   return (
     <section className="app-panel co-editor" aria-labelledby="vf-titulo">
-      <header className="co-encabezado">
-        <div>
-          <h2 id="vf-titulo">Verificación técnica final</h2>
-          <p className="co-folio">{fila.folioProyecto} · {fila.nombre}</p>
-        </div>
-      </header>
+      {encabezado}
       {anterior && (
         <p className="app-aviso" role="status">
           La visita del {fechaLarga(anterior.fecha)} no cumplió: {anterior.observaciones}. Esta nueva visita la reemplaza.
         </p>
       )}
+      {rhf && (
+        <p className="fo-nota ci-nota">
+          RO RHF 10.1 t: las actividades terminan a más tardar el {fechaLarga(guia.fechaLimiteActividades)} y la
+          Delegación entrega este formato a más tardar el {fechaLarga(guia.fechaLimiteVerificacion)}.
+          {fueraDePlazo && " Ese plazo ya pasó: la verificación se registra y el historial anota que fue fuera de plazo."}
+        </p>
+      )}
 
       <form onSubmit={firmar} noValidate>
         <fieldset className="ci-compromisos" aria-invalid={Boolean(errores.compromisos)}>
-          <legend className="app-subtitulo">Compromisos del contrato de adhesión</legend>
+          <legend className="app-subtitulo">
+            {rhf ? "Compromisos del contrato de adhesión (RO RHF)" : "Compromisos del contrato de adhesión"}
+          </legend>
           {datos.compromisos.map((c, i) => (
             <div key={c.texto} className="ci-compromiso">
               <p>{c.texto}</p>
@@ -221,12 +296,30 @@ function EditorVerificacion({ fila, anterior, firmanteSugerido, onCancelar, onFi
           {errores.compromisos && <small className="fo-error">{errores.compromisos}</small>}
         </fieldset>
 
+        {rhf && (
+          <fieldset className="ci-compromisos" aria-invalid={Boolean(errores.superficieTrabajada)}>
+            <legend className="app-subtitulo">Superficie trabajada (RO RHF 7.2 y 10.1 u)</legend>
+            <div className="fo-campos">
+              <div className="app-campo">
+                <label htmlFor="vf-superficie">
+                  Hectáreas trabajadas, medidas en campo (asignadas en el contrato: {guia.superficieAsignada} ha)
+                </label>
+                <input id="vf-superficie" type="number" min="0" step="0.01" max={guia.superficieAsignada}
+                  value={datos.superficieTrabajada} aria-invalid={Boolean(errores.superficieTrabajada)}
+                  onChange={(e) => setDatos({ ...datos, superficieTrabajada: e.target.value })} />
+                {errores.superficieTrabajada && <small className="fo-error">{errores.superficieTrabajada}</small>}
+              </div>
+            </div>
+            {calculo && <p className="fo-nota" aria-live="polite">{explicarCalculo(calculo, guia)}</p>}
+          </fieldset>
+        )}
+
         <p className="ci-resultado" aria-live="polite">
           Resultado:{" "}
           {resultado ? (
-            <span className={`app-etiqueta ${resultado === "CUMPLE" ? "" : "app-etiqueta--alerta"}`}>
-              {resultado === "CUMPLE" ? "Cumple sus compromisos" : "No cumple sus compromisos"}
-            </span>
+            <span className={`app-etiqueta ${resultado === "CUMPLE" ? "" : "app-etiqueta--alerta"}`}>{textoResultado}</span>
+          ) : rhf && !calculo ? (
+            "captura la superficie trabajada y marca todos los compromisos"
           ) : (
             "marca todos los compromisos"
           )}
@@ -280,4 +373,22 @@ function EditorVerificacion({ fila, anterior, firmanteSugerido, onCancelar, onFi
       </form>
     </section>
   );
+}
+
+// Restauración: qué pasa con el apoyo según el porcentaje trabajado (RO RHF 7.2, 8.1.9 b num. 15 y c num. 4)
+function explicarCalculo(calculo, guia) {
+  const trabajado = `Se trabajó el ${calculo.porcentaje}% de la superficie asignada.`;
+  if (!calculo.alcanza) {
+    return `${trabajado} Con menos del ${PORCENTAJE_MINIMO_RHF}% no se acepta ajuste: el resultado es "no cumple", no se paga la segunda ministración y procede el reintegro (RO RHF 8.1.9 c num. 4).`;
+  }
+  if (calculo.montoFinal === null) {
+    return `${trabajado} Con un compromiso sin cumplir no hay ajuste: no se paga la segunda ministración y procede el reintegro (RO RHF 8.1.9 c).`;
+  }
+  if (calculo.porcentaje >= 100) {
+    return `${trabajado} Se paga completa la segunda ministración (${pesos(calculo.segunda)}).`;
+  }
+  const final = `${trabajado} El apoyo final es de ${pesos(calculo.montoFinal)} (de ${pesos(Number(guia.montoAprobado))}); la primera ministración fue de ${pesos(Number(guia.primeraMinistracion))}`;
+  return calculo.segunda > 0
+    ? `${final}, así que la segunda se ajusta a ${pesos(calculo.segunda)} (RO RHF 7.2 y 10.1 o).`
+    : `${final}, así que no queda segunda ministración: el apoyo termina con la primera (RO RHF 8.1.9 b num. 15).`;
 }

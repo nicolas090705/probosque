@@ -1,0 +1,143 @@
+{
+ "type": "FeatureCollection",
+ "name": "zonas_ficticias",
+ "descripcion": "CAPA FICTICIA PARA PRUEBAS. No son los límites oficiales de PROBOSQUE, CONANP ni de ningún Bosque de Agua.",
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "nombre": "Bosque de Agua de ejemplo (FICTICIO)",
+    "tipo": "BOSQUE_DE_AGUA"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -98.81,
+       19.09
+      ],
+      [
+       -98.73,
+       19.09
+      ],
+      [
+       -98.73,
+       19.13
+      ],
+      [
+       -98.81,
+       19.13
+      ],
+      [
+       -98.81,
+       19.09
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "nombre": "Área elegible RHF de ejemplo (FICTICIA)",
+    "tipo": "AREA_ELEGIBLE"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -98.745,
+       19.112
+      ],
+      [
+       -98.738,
+       19.112
+      ],
+      [
+       -98.738,
+       19.12
+      ],
+      [
+       -98.745,
+       19.12
+      ],
+      [
+       -98.745,
+       19.112
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "nombre": "ANP de ejemplo (FICTICIA)",
+    "tipo": "ANP"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -98.7,
+       19.1
+      ],
+      [
+       -98.66,
+       19.1
+      ],
+      [
+       -98.66,
+       19.14
+      ],
+      [
+       -98.7,
+       19.14
+      ],
+      [
+       -98.7,
+       19.1
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "nombre": "Zona crítica de ejemplo (FICTICIA)",
+    "tipo": "ZONA_CRITICA"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -98.8,
+       19.1
+      ],
+      [
+       -98.79,
+       19.1
+      ],
+      [
+       -98.79,
+       19.11
+      ],
+      [
+       -98.8,
+       19.11
+      ],
+      [
+       -98.8,
+       19.1
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

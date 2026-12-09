@@ -33,6 +33,27 @@ def avisar_faltantes(solicitud, faltantes):
         return False
 
 
+def avisar_no_factible(solicitud, motivo):
+    """HU-2.6-01 · Avisa a la persona solicitante que su solicitud no resultó factible y por qué (RO PS 10.1 e:
+    se le notifica el resultado de la evaluación). Regresa True si se envió; si el correo falla, el dictamen ya
+    quedó guardado y la Delegación avisa por otro medio."""
+    asunto = f'PROBOSQUE · Solicitud {solicitud.folio}: resultado de la dictaminación'
+    mensaje = (
+        f'Estimada persona solicitante ({solicitud.nombres} {solicitud.primer_apellido}):\n\n'
+        f'Su solicitud {solicitud.folio} del programa {solicitud.convocatoria.programa.nombre} fue dictaminada y '
+        f'resultó NO FACTIBLE por el siguiente motivo:\n\n{motivo}\n\n'
+        f'Puede consultar el detalle en {settings.FRONTEND_URL}/#/estatus con su folio y este correo, o acudir a la '
+        f'Delegación Regional Forestal {solicitud.delegacion}.\n\n'
+        f'Este correo se generó automáticamente; no lo responda.'
+    )
+    try:
+        send_mail(asunto, mensaje, settings.DEFAULT_FROM_EMAIL, [solicitud.correo])
+        return True
+    except Exception:
+        logger.exception('No se pudo enviar el aviso de no factible de %s', solicitud.folio)
+        return False
+
+
 def avisar_alta_beneficiario(solicitud):
     """HU-2.5-01: el Comité aprobó la solicitud en el listado definitivo. Se le avisa a la persona y se le
     manda su folio con el enlace para crear su cuenta (folio + correo + contraseña) e iniciar sesión.

@@ -193,6 +193,7 @@ class ReintegrosTests(BaseFinanzas):
         otra = Solicitud(
             convocatoria=convocatoria, tipo_persona='Persona física', nombres='EJIDO', primer_apellido='prueba',
             telefono='7220000000', correo='otro@correo.mx', delegacion='Toluca',
+            datos_programa={'concepto': 'plantacion', 'superficie': 5},  # RO PS 7.2: Plantaciones pide concepto y superficie
         )
         with self.assertRaisesMessage(Exception, 'bloqueo por el reintegro'):
             otra.full_clean()

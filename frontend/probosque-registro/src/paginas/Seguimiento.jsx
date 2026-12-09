@@ -3,7 +3,8 @@ import { nombrePrograma } from "../datos/catalogos";
 import ZonaArchivo from "../componentes/ZonaArchivo";
 import { useAlmacen } from "../estado/Almacen";
 import { beneficiariosDe } from "../utilidades/contratos";
-import { fechaLarga, hoyISO } from "../utilidades/reglas";
+import { PROGRAMA_PS, resultadoVerificacion, segundaMinistracion } from "../utilidades/plantaciones";
+import { fechaLarga, hoyISO, pesos } from "../utilidades/reglas";
 import { mesLargo, validarInspeccion } from "../utilidades/seguimiento";
 import "./Listados.css"; // misma tabla y resumen que los listados del Comité
 import "./Contratos.css";
@@ -147,7 +148,7 @@ export default function Seguimiento() {
   );
 }
 
-const VACIO = { modalidad: "", obligacion: "", fecha: "", resultado: "", observaciones: "" };
+const VACIO = { modalidad: "", obligacion: "", fecha: "", resultado: "", observaciones: "", porcentajeEjecutado: "", plantaDistribuida: "" };
 
 // Bitácora de una persona beneficiaria: reportes con soportes, evaluaciones registradas y el formulario
 function Bitacora({ fila, onCerrar, onRegistrada }) {
@@ -181,7 +182,9 @@ function Bitacora({ fila, onCerrar, onRegistrada }) {
   const registrar = async (e) => {
     e.preventDefault();
     const inspeccion = { ...datos, formato: formato[0] };
-    const nuevos = validarInspeccion(inspeccion, { firmadoEl: fila.formalizacion.firmadoEl, hoy, tieneInformeFinal });
+    const nuevos = validarInspeccion(inspeccion, {
+      firmadoEl: fila.formalizacion.firmadoEl, hoy, tieneInformeFinal, programa: fila.programa,
+    });
     setErrores(nuevos);
     if (Object.keys(nuevos).length) return;
     setGuardando(true);
@@ -206,6 +209,13 @@ function Bitacora({ fila, onCerrar, onRegistrada }) {
     "aria-invalid": Boolean(errores[nombre]),
   });
   const mensaje = (nombre) => errores[nombre] && <small className="fo-error">{errores[nombre]}</small>;
+
+  // Plantaciones: la evaluación final es la verificación en campo (RO PS 7.2, criterios generales 9 y 10).
+  // Con el porcentaje y la distribución de la planta el sistema dice qué resultado corresponde y cuánto se paga.
+  const esVerificacionPs = fila.programa === PROGRAMA_PS && datos.obligacion === "FINAL";
+  const conDatosPs = esVerificacionPs && datos.porcentajeEjecutado !== "" && datos.plantaDistribuida !== "";
+  const esperado = conDatosPs ? resultadoVerificacion(datos.porcentajeEjecutado, datos.plantaDistribuida === "true") : null;
+  const ajuste = esperado?.cumple && fila.monto > 0 ? segundaMinistracion(fila.monto, datos.porcentajeEjecutado) : null;
 
   return (
     <section className="app-panel co-editor" aria-labelledby="se-titulo">
@@ -251,6 +261,12 @@ function Bitacora({ fila, onCerrar, onRegistrada }) {
                 <div>
                   <strong>{i.modalidadTexto} · {i.obligacionTexto.toLowerCase()}</strong>
                   <small>{fechaLarga(i.fecha)} · {i.resultado === "CUMPLE" ? "Cumple" : "No cumple"}</small>
+                  {i.porcentajeEjecutado !== null && (
+                    <small>
+                      Se ejecutó el {i.porcentajeEjecutado}% de la superficie ·{" "}
+                      {i.plantaDistribuida ? "planta distribuida en toda la superficie" : "planta concentrada en una fracción"}
+                    </small>
+                  )}
                   {i.observaciones && <p>{i.observaciones}</p>}
                 </div>
                 {i.formatoUrl && (
@@ -275,7 +291,7 @@ function Bitacora({ fila, onCerrar, onRegistrada }) {
               <select {...campo("modalidad")}>
                 <option value="">Elige...</option>
                 <option value="CAMPO">De campo (visita al predio)</option>
-                <option value="GABINETE">De gabinete (revisión de reportes)</option>
+                {!esVerificacionPs && <option value="GABINETE">De gabinete (revisión de reportes)</option>}
               </select>
               {mensaje("modalidad")}
             </div>
@@ -302,6 +318,33 @@ function Bitacora({ fila, onCerrar, onRegistrada }) {
               </select>
               {mensaje("resultado")}
             </div>
+            {esVerificacionPs && (
+              <>
+                <div className="app-campo">
+                  <label htmlFor="se-porcentajeEjecutado">Superficie con actividades realizadas (%)</label>
+                  <input type="number" min="0" max="100" step="0.01" {...campo("porcentajeEjecutado")} />
+                  {mensaje("porcentajeEjecutado")}
+                </div>
+                <div className="app-campo">
+                  <label htmlFor="se-plantaDistribuida">¿La planta se distribuyó en el total de la superficie?</label>
+                  <select {...campo("plantaDistribuida")}>
+                    <option value="">Elige...</option>
+                    <option value="true">Sí, en el 100% de la superficie asignada</option>
+                    <option value="false">No, se concentró en una fracción</option>
+                  </select>
+                  {mensaje("plantaDistribuida")}
+                </div>
+                {esperado && (
+                  <p className={`fo-nota fo-ancho${esperado.cumple ? "" : " fo-error"}`} role="status">
+                    {esperado.cumple
+                      ? ajuste
+                        ? `Corresponde "Cumple". Apoyo final ${pesos(ajuste.apoyoFinal)}: la segunda ministración será de ${pesos(ajuste.segunda)} (parte proporcional, RO 7.2).`
+                        : 'Corresponde "Cumple".'
+                      : `Corresponde "No cumple". ${esperado.motivo}`}
+                  </p>
+                )}
+              </>
+            )}
             <div className="app-campo fo-ancho">
               <label htmlFor="se-observaciones">Observaciones</label>
               <textarea rows={3} {...campo("observaciones")} />

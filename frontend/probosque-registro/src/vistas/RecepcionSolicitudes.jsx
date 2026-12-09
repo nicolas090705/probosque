@@ -53,6 +53,7 @@ export default function RecepcionSolicitudes({
   atendidas = [],
   onAceptar,
   onRechazar,
+  onDesechar,
 }) {
   // Guardamos solo el id de la solicitud elegida, no el objeto completo
   const [seleccionadaId, setSeleccionadaId] = useState(null);
@@ -63,6 +64,7 @@ export default function RecepcionSolicitudes({
   // Buscamos el objeto completo cada vez que se renderiza
   const seleccionada = [...solicitudes, ...enSubsanacion, ...atendidas].find((s) => s.id === seleccionadaId);
   const seleccionadaPendiente = solicitudes.some((s) => s.id === seleccionadaId);
+  const seleccionadaEnSubsanacion = enSubsanacion.some((s) => s.id === seleccionadaId);
 
   const detalleRef = useRef(null); // para bajar al detalle en el celular
 
@@ -213,6 +215,26 @@ export default function RecepcionSolicitudes({
               </button>
             </div>
           </>
+        ) : seleccionadaEnSubsanacion ? (
+          // HU-2.1-01 · RO RHF 8.1.1.2 (último párrafo): si no complementa dentro del plazo "se tendrá por
+          // desechada su solicitud". Mientras el plazo corre, el botón queda bloqueado y se dice hasta cuándo.
+          <div className="ps-acciones ps-acciones--nota">
+            <p className="ps-plazo">
+              {seleccionada.plazoVencido
+                ? `El plazo para subsanar venció el ${seleccionada.limiteTexto} sin que llegara la documentación. ` +
+                  "Conforme a las Reglas de Operación, la solicitud se tiene por desechada."
+                : `El solicitante puede subsanar hasta el ${seleccionada.limiteTexto}. Solo después de esa fecha, ` +
+                  "si no entrega lo faltante, se puede desechar."}
+            </p>
+            <button
+              type="button"
+              className="ps-boton ps-boton--secundario"
+              disabled={!seleccionada.plazoVencido}
+              onClick={() => onDesechar?.(seleccionada.id)}
+            >
+              Desechar por plazo vencido
+            </button>
+          </div>
         ) : seleccionada ? (
           <p className="ps-estado-aprobado">{seleccionada.estadoLargo}</p>
         ) : null}

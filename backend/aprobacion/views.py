@@ -19,12 +19,19 @@ from registro.models import Convocatoria, Solicitud, folios_de_proyecto
 from registro.serializers import SolicitudSerializer
 from registro.views import aplicar_regla
 
-from . import criterios_mfs, priorizacion
-from .models import Contrato, CuentaBancaria, Dictamen, Formalizacion, Listado, Priorizacion, Sustitucion, dictamenes_requeridos, hectareas, sobreposiciones_de
-from .notificaciones import avisar_alta_beneficiario, avisar_faltantes, enviar_contrato
+from . import criterios_mfs, criterios_ps, criterios_rhf, priorizacion
+from .models import (
+    Contrato, CuentaBancaria, DiagnosticoTecnico, Dictamen, FirmaContrato, Formalizacion, Listado, Priorizacion, Sustitucion,
+    dictamenes_requeridos, criterios_de, es_ps, hectareas_pedidas, nombre_concepto, estado_contrato, firmar_contrato,
+    en_area_elegible, zonas_de, es_rhf, hectareas, motivo_ptrfi, motivo_sin_diagnostico,
+    registrar_diagnostico, sobreposiciones_de,
+)
+from .notificaciones import avisar_alta_beneficiario, avisar_faltantes, avisar_no_factible, enviar_contrato
 from .serializers import (
     AprobarListadoSerializer, BorradorListadoSerializer, ContratoSerializer, CuentaBancariaSerializer,
-    DatosBancariosSerializer, DictamenSerializer, FormalizacionSerializer, RegistrarFormalizacionSerializer,
+    DiagnosticoTecnicoSerializer, RegistrarDiagnosticoSerializer,
+    DatosBancariosSerializer, DictamenSerializer, FirmaContratoSerializer, FirmarContratoSerializer,
+    FormalizacionSerializer, RegistrarFormalizacionSerializer,
     EnvioContratoSerializer, EvaluarPrioridadSerializer, FaltantesSerializer, GenerarContratoSerializer, ImportarListadoSerializer,
     ListadoSerializer, ReabrirListadoSerializer, SustitucionSerializer, ValidarContratoSerializer,
 )
@@ -59,6 +66,13 @@ class ExpedienteViewSet(viewsets.GenericViewSet):
             respuesta.data['correo_enviado'] = avisar_faltantes(solicitud, faltantes)
         return respuesta
 
+    @extend_schema(request=None, responses=SolicitudSerializer)
+    @action(detail=True, methods=['post'])
+    def desechar(self, request, pk=None):
+        """POST /api/expedientes/<id>/desechar/ · venció la subsanación sin respuesta: pasa a no factible."""
+        solicitud = self.get_object()
+        return aplicar_regla(request, solicitud, solicitud.desechar_por_plazo_vencido)
+
     @extend_schema(request={'multipart/form-data': EnvioContratoSerializer}, responses=SolicitudSerializer)
     @action(detail=True, methods=['post'], url_path='enviar-contrato')
     def enviar_contrato(self, request, pk=None):
@@ -74,6 +88,16 @@ class ExpedienteViewSet(viewsets.GenericViewSet):
             ]})
         if datos.validated_data['folio_proyecto'] != solicitud.folio_proyecto:
             raise ValidationError({'folio_proyecto': [f'El folio de proyecto de esta solicitud es {solicitud.folio_proyecto}.']})
+        ptrfi = motivo_ptrfi(solicitud)  # RO RHF 8.1.1.2: el contrato se elabora con el PTRFI actualizado
+        if ptrfi:
+            raise ValidationError({'non_field_errors': [ptrfi]})
+        # HU-2.7-01: el Comité solo envía el contrato que la Unidad Jurídica estructuró y validó
+        contrato = Contrato.objects.filter(solicitud=solicitud).first()
+        if contrato is None or not contrato.validado_el:
+            raise ValidationError({'non_field_errors': [
+                'La Unidad Jurídica todavía no ' + ('genera' if contrato is None else 'valida')
+                + ' el contrato de adhesión (pantalla "Contratos", HU-2.7-01). Se envía cuando esté validado.'
+            ]})
         numero = datos.validated_data['numero']
         try:
             enviar_contrato(solicitud, datos.validated_data['contrato'], numero, datos.validated_data['folio_proyecto'])
@@ -99,6 +123,19 @@ class DictamenViewSet(viewsets.ModelViewSet):
     serializer_class = DictamenSerializer
     filterset_fields = ['solicitud', 'tipo', 'resultado']
     http_method_names = ['get', 'post', 'head', 'options']  # un dictamen emitido no se edita ni se borra
+
+    def perform_create(self, serializer):
+        dictamen = serializer.save()
+        solicitud = dictamen.solicitud
+        solicitud.refresh_from_db()
+        if dictamen.resultado == Dictamen.Resultado.DESFAVORABLE and solicitud.estado == Solicitud.Estado.NO_FACTIBLE:
+            # HU-2.6-01: quien no resulta factible también recibe su resultado, con el motivo
+            enviado = avisar_no_factible(solicitud, dictamen.observaciones.strip())
+            solicitud.anotar(
+                'Se avisó por correo a la persona solicitante que su solicitud no resultó factible.' if enviado else
+                'No se pudo enviar el correo del resultado no factible: la Delegación avisa por otro medio.',
+                evento='NO_FACTIBLE_NOTIFICADO',
+            )
 
     @extend_schema(
         parameters=[OpenApiParameter('solicitud', int, required=True, description='id de la solicitud')],
@@ -139,6 +176,10 @@ class DictamenViewSet(viewsets.ModelViewSet):
             raise ValidationError({'solicitud': ['No existe esa solicitud.']})
         if Dictamen.Tipo.TECNICO not in dictamenes_requeridos(solicitud):
             raise ValidationError({'solicitud': ['Este programa todavía no tiene dictamen técnico en el sistema.']})
+        if es_rhf(solicitud):
+            return Response(evaluacion_tecnica_rhf(solicitud))
+        if es_ps(solicitud):
+            return Response(evaluacion_tecnica_ps(solicitud))
 
         datos = solicitud.datos_programa or {}
         sobreposiciones = sobreposiciones_de(solicitud)
@@ -167,6 +208,200 @@ class DictamenViewSet(viewsets.ModelViewSet):
             'sobreposiciones': sobreposiciones,
             'tablas': tablas,
         })
+
+
+    @extend_schema(
+        parameters=[OpenApiParameter('solicitud', int, required=True, description='id de la solicitud')],
+        responses=None,
+    )
+    @action(detail=False, methods=['get'], url_path='evaluacion-juridica')
+    def evaluacion_juridica(self, request):
+        """GET /api/dictamenes/evaluacion-juridica/?solicitud=<id> · HU-2.4-01: lista de requisitos legales que
+        contesta la Unidad Jurídica. Por ahora solo Restauración (RO RHF 8.1.1.2); los demás programas regresan
+        tablas vacías y su dictamen jurídico sigue igual."""
+        solicitud = _solicitud_de(request)
+        criterios = criterios_de(solicitud)  # Restauración y Plantaciones (RO PS 8.1.1.2 y causales del 8.1.2)
+        if criterios is None:
+            return Response({'solicitud': solicitud.id, 'tablas': []})
+        from finanzas.models import bloqueo_de
+        bloqueo = bloqueo_de(solicitud.correo, solicitud.nombres, solicitud.primer_apellido, solicitud.segundo_apellido)
+        automaticos = {getattr(criterios, 'CRITERIO_BLOQUEO', 'f'): bloqueo is None}
+        return Response({
+            'solicitud': solicitud.id,
+            'bloqueo': bloqueo and f'Reintegro con bloqueo de la solicitud {bloqueo.solicitud.folio}',
+            'tablas': [tabla_rhf('JURIDICA', list(hectareas_pedidas(solicitud)), automaticos, criterios=criterios)],
+        })
+
+
+def _solicitud_de(request):
+    try:
+        return Solicitud.objects.select_related('convocatoria__programa').get(pk=request.query_params.get('solicitud'))
+    except (Solicitud.DoesNotExist, ValueError, TypeError):
+        raise ValidationError({'solicitud': ['No existe esa solicitud.']})
+
+
+def tabla_rhf(clave, conceptos, automaticos, sugeridos=None, criterios=criterios_rhf):
+    """Una tabla de criterios de Restauración (o de Plantaciones, con criterios=criterios_ps) con la forma que usa
+    la pantalla del dictamen (la misma de MFS).
+    automaticos = {inciso: bool} ya contestados por el sistema o por la visita de campo."""
+    sugeridos = sugeridos or {}
+    filas = []
+    for inciso, texto, quien, _ in criterios.criterios_que_aplican(clave, conceptos):
+        automatico = inciso in automaticos and isinstance(automaticos[inciso], bool)
+        filas.append({
+            'numero': inciso, 'texto': texto, 'si': 0, 'no': 0,
+            'automatico': automatico, 'valor': automaticos.get(inciso) if automatico else None,
+            'sugerido': sugeridos.get(inciso, False),
+            'origen': criterios.ORIGEN[quien],
+        })
+    return {'clave': clave, 'titulo': criterios.TABLAS[clave]['titulo'],
+            'tipo': criterios.TABLAS[clave]['tipo'], 'criterios': filas}
+
+
+def _poligono_vigente(solicitud):
+    """El de la visita de campo si ya existe (es el definitivo); si no, el que se declaró al registrar."""
+    diagnostico = DiagnosticoTecnico.objects.filter(solicitud=solicitud).first()
+    return (diagnostico.poligono if diagnostico and diagnostico.poligono else None) or solicitud.poligono
+
+
+def evaluacion_tecnica_rhf(solicitud):
+    """Lo que necesita la pantalla del dictamen técnico de Restauración: el diagnóstico de campo, la superficie
+    medida, las sobreposiciones y las dos listas (selección y priorización) con lo automático ya contestado."""
+    diagnostico = DiagnosticoTecnico.objects.filter(solicitud=solicitud).first()
+    datos = solicitud.datos_programa or {}
+    if diagnostico is None:
+        return {'solicitud': solicitud.id, 'programa': 'restauracion', 'diagnostico': None, 'tablas': [],
+                'falta': 'La Delegación Regional todavía no registra el Diagnóstico Técnico de la visita de campo '
+                         '(HU-2.2-01). Sin él no se puede emitir el dictamen técnico.'}
+    conceptos = list(diagnostico.hectareas_por_concepto())
+    automaticos = diagnostico.respuestas_automaticas()
+    sobreposiciones = sobreposiciones_de(solicitud)
+    automaticos['SELECCION']['s'] = not sobreposiciones
+    automaticos.setdefault('PRIORIZACION', {})['i'] = en_area_elegible(diagnostico.poligono)  # capa SIG
+    grupos = [g for g in (datos.get('gruposPrioritarios') or []) if g != 'Ninguno']
+    sugeridos = {'PRIORIZACION': {'n': bool(grupos)}}
+    return {
+        'solicitud': solicitud.id,
+        'programa': 'restauracion',
+        'superficie_total': diagnostico.superficie_poligono,
+        'superficie_declarada': datos.get('superficieTotal'),
+        'superficie_minima': None,
+        'pide_superficie_arbolada': False,
+        'sobreposiciones': sobreposiciones,
+        'zonas': zonas_de(diagnostico.poligono),  # HU-2.2-01: cruce con las capas (ANP, Bosque de Agua...)
+        'diagnostico': DiagnosticoTecnicoSerializer(diagnostico).data,
+        'apoyo': solicitud.apoyo,
+        'tablas': [tabla_rhf(clave, conceptos, automaticos.get(clave, {}), sugeridos.get(clave))
+                   for clave in criterios_rhf.TABLAS_TECNICAS],
+    }
+
+
+def evaluacion_tecnica_ps(solicitud):
+    """Lo que necesita la pantalla del dictamen técnico de Plantaciones (RO PS 10.1 f): el diagnóstico de campo,
+    la superficie medida, las sobreposiciones (informativas) y las dos listas con lo automático ya contestado."""
+    diagnostico = DiagnosticoTecnico.objects.filter(solicitud=solicitud).first()
+    if diagnostico is None:
+        raise ValidationError({'solicitud': [
+            'La Delegación Regional todavía no registra el Diagnóstico Técnico de la visita de campo (HU-2.2-02). '
+            'El dictamen técnico se emite con base en él.'
+        ]})
+    datos = solicitud.datos_programa or {}
+    conceptos = list(diagnostico.hectareas_por_concepto())
+    automaticos = diagnostico.respuestas_automaticas()
+    grupos = [g for g in (datos.get('gruposPrioritarios') or []) if g != 'Ninguno']
+    tabla_grupos, inciso_grupos = criterios_ps.CRITERIO_GRUPOS
+    sugeridos = {tabla_grupos: {inciso_grupos: bool(grupos)}}
+    return {
+        'solicitud': solicitud.id,
+        'programa': 'plantaciones',
+        'superficie_total': diagnostico.superficie_poligono,
+        'superficie_declarada': datos.get('superficie'),
+        'superficie_minima': None,
+        'pide_superficie_arbolada': False,
+        'sobreposiciones': sobreposiciones_de(solicitud),
+        'sobreposiciones_informativas': True,  # no bloquean: un mantenimiento coincide con la plantación anterior
+        'zonas': zonas_de(diagnostico.poligono),
+        'diagnostico': DiagnosticoTecnicoSerializer(diagnostico).data,
+        'apoyo': solicitud.apoyo,
+        'planta': solicitud.planta,
+        'tablas': [tabla_rhf(clave, conceptos, automaticos.get(clave, {}), sugeridos.get(clave), criterios=criterios_ps)
+                   for clave in criterios_ps.TABLAS_TECNICAS],
+    }
+
+
+class DiagnosticoViewSet(viewsets.ViewSet):
+    """HU-2.2-01 · Visita técnica y evaluación espacial (Delegación Regional; Restauración y Plantaciones).
+      GET  /api/diagnosticos/?solicitud=<id>           → diagnósticos registrados
+      GET  /api/diagnosticos/guia/?solicitud=<id>      → lo que pidió y la lista de campo que le aplica
+      POST /api/diagnosticos/registrar/  (multipart)   → crea o corrige el diagnóstico"""
+
+    def list(self, request):
+        diagnosticos = DiagnosticoTecnico.objects.select_related('solicitud').prefetch_related('superficies', 'evidencias')
+        if request.query_params.get('solicitud'):
+            diagnosticos = diagnosticos.filter(solicitud_id=request.query_params['solicitud'])
+        return Response(DiagnosticoTecnicoSerializer(diagnosticos, many=True, context={'request': request}).data)
+
+    @extend_schema(parameters=[OpenApiParameter('solicitud', int, required=True)], responses=None)
+    @action(detail=False, methods=['get'])
+    def guia(self, request):
+        solicitud = _solicitud_de(request)
+        criterios = criterios_de(solicitud)
+        if criterios is None:
+            raise ValidationError({'solicitud': [
+                'El Diagnóstico Técnico en el sistema es, por ahora, de Restauración y de Plantaciones Sustentables.']})
+        from registro.apoyos import TARIFAS_RHF
+        plantaciones = es_ps(solicitud)
+        pedidas = hectareas_pedidas(solicitud)
+        conceptos = list(pedidas)
+        campo = criterios.de_campo()
+        listas = []
+        for clave in criterios.TABLAS_TECNICAS:
+            tabla = tabla_rhf(clave, conceptos, {}, criterios=criterios)
+            tabla['criterios'] = [c for c in tabla['criterios'] if c['numero'] in campo[clave]]
+            listas.append(tabla)
+        return Response({
+            'solicitud': solicitud.id,
+            'programa': solicitud.convocatoria.programa.clave,
+            'bloqueo': motivo_sin_diagnostico(solicitud),
+            # HU-2.2-01: capas que toca el predio (con su geometría para el mapa)
+            'zonas': zonas_de(_poligono_vigente(solicitud), con_geometria=True),
+            # En Plantaciones la planta no depende de la cobertura (sale de la tabla del 7.2): lleva_planta = False
+            'conceptos': [{'concepto': c, 'nombre': nombre_concepto(c), 'pedidas': ha,
+                           'lleva_planta': False if plantaciones else TARIFAS_RHF[c][3]}
+                          for c, ha in pedidas.items()],
+            'listas': listas,
+            'plantas_por_hectarea': [] if plantaciones else [
+                {'cobertura_hasta': tope, 'minimo': minimos, 'maximo': maximo}
+                for tope, minimos, maximo in criterios_rhf.PLANTAS_POR_HECTAREA
+            ],
+            'sobrevivencia_minima': criterios_rhf.SOBREVIVENCIA_MINIMA,
+            # RO PS 7.2, criterio general 2: máximo de polígonos de la poligonal (None = sin límite)
+            'maximo_poligonos': (criterios_ps.maximo_de_poligonos(sum(pedidas.values(), 0), solicitud.tipo_persona)
+                                 if plantaciones and pedidas else None),
+        })
+
+    @extend_schema(request={'multipart/form-data': RegistrarDiagnosticoSerializer}, responses=DiagnosticoTecnicoSerializer)
+    @action(detail=False, methods=['post'])
+    def registrar(self, request):
+        datos = RegistrarDiagnosticoSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        d = dict(datos.validated_data)
+        try:
+            solicitud = Solicitud.objects.select_related('convocatoria__programa').get(pk=d.pop('solicitud'))
+        except Solicitud.DoesNotExist:
+            raise ValidationError({'solicitud': ['No existe esa solicitud.']})
+        superficies = d.pop('superficies')
+        fotos = request.FILES.getlist('fotos')
+        d.pop('fotos', None)
+        archivo = d.pop('archivo_poligono', None)
+        d.setdefault('sobrevivencia', None)
+        d.setdefault('observaciones', '')
+        d.setdefault('desviaciones', '')
+        try:
+            diagnostico = registrar_diagnostico(solicitud, d, superficies, fotos, archivo)
+        except DjangoValidationError as error:
+            raise ValidationError(getattr(error, 'message_dict', {'non_field_errors': error.messages}))
+        return Response(DiagnosticoTecnicoSerializer(diagnostico, context={'request': request}).data)
 
 
 class ListadoViewSet(viewsets.ViewSet):
@@ -354,6 +589,10 @@ class ContratoViewSet(viewsets.ViewSet):
         contrato = Contrato.objects.filter(solicitud_id=datos.validated_data['solicitud']).first()
         if contrato is None:
             raise ValidationError({'non_field_errors': ['Primero genera el contrato con la plantilla.']})
+        if not datos.validated_data['validado'] and any(
+                h.get('evento') == 'CONTRATO_ENVIADO' for h in contrato.solicitud.historial or []):
+            raise ValidationError({'non_field_errors': [
+                'El Comité ya envió este contrato a la persona beneficiaria: ya no se le quita la validación.']})
         contrato.validado_el = timezone.localdate() if datos.validated_data['validado'] else None
         return self._guardar(contrato)
 
@@ -429,6 +668,39 @@ class CuentaBancariaViewSet(viewsets.ViewSet):
         return Response(CuentaBancariaSerializer(cuenta, context={'request': request}).data)
 
 
+class FirmaContratoViewSet(viewsets.ViewSet):
+    """Plantaciones · HU-2.8-01 · La persona beneficiaria firma su contrato con un botón (firma electrónica simple).
+    Solo aplica a Plantaciones Sustentables; los demás programas firman en papel en su Delegación.
+      GET  /api/firmas-contrato/mia/ → {estado, firma} de SU contrato (con token)
+      POST /api/firmas-contrato/mia/ → multipart {acepto: true, contrato: PDF}: firma y guarda el PDF
+      GET  /api/firmas-contrato/      → todas las firmas (para el expediente y la formalización)"""
+
+    def get_permissions(self):
+        return [IsAuthenticated()] if self.action == 'mia' else []
+
+    @extend_schema(responses=FirmaContratoSerializer(many=True))
+    def list(self, request):
+        firmas = FirmaContrato.objects.all()
+        return Response(FirmaContratoSerializer(firmas, many=True, context={'request': request}).data)
+
+    @extend_schema(methods=['POST'], request={'multipart/form-data': FirmarContratoSerializer})
+    @action(detail=False, methods=['get', 'post'])
+    def mia(self, request):
+        solicitud = CuentaBancariaViewSet._solicitud_de(request.user)
+        if request.method == 'POST':
+            datos = FirmarContratoSerializer(data=request.data)
+            datos.is_valid(raise_exception=True)
+            try:
+                firmar_contrato(solicitud, request.user, datos.validated_data['contrato'])
+            except DjangoValidationError as error:
+                raise ValidationError(getattr(error, 'message_dict', {'non_field_errors': error.messages}))
+        firma = FirmaContrato.objects.filter(solicitud=solicitud).first()
+        return Response({
+            'estado': estado_contrato(solicitud),
+            'firma': FirmaContratoSerializer(firma, context={'request': request}).data if firma else None,
+        })
+
+
 class FormalizacionViewSet(viewsets.ViewSet):
     """HU-2.8-01 · La Instancia Ejecutora registra la formalización del contrato de adhesión.
       GET  /api/formalizaciones/                          → todas las formalizaciones registradas
@@ -464,11 +736,21 @@ class FormalizacionViewSet(viewsets.ViewSet):
         formalizacion = Formalizacion.objects.filter(solicitud=solicitud).first()
         correccion = formalizacion is not None
         formalizacion = formalizacion or Formalizacion(solicitud=solicitud)
-        formalizacion.firmado_el = d['firmado_el']
+        # RO RHF 10.1 k: el contrato se firma y sella en papel a través de la Delegación Regional;
+        # aquí se registra la fecha de esa firma y se adjunta el contrato firmado escaneado (HU-2.8-01)
+        firma = FirmaContrato.objects.filter(solicitud=solicitud).first()
+        if firma is not None:
+            # Plantaciones, firmado con el botón: la fecha y el PDF salen de la firma electrónica, no se capturan
+            formalizacion.firmado_el = timezone.localtime(firma.firmado_en).date()
+            formalizacion.contrato_firmado = firma.contrato_pdf.name
+        else:
+            if not d.get('firmado_el'):
+                raise ValidationError({'firmado_el': ['Indica la fecha en que se firmó el contrato.']})
+            formalizacion.firmado_el = d['firmado_el']
+            if d.get('contrato_firmado'):
+                formalizacion.contrato_firmado = d['contrato_firmado']
         formalizacion.fecha_limite_obligaciones = d['fecha_limite_obligaciones']
         formalizacion.causa_firma_tardia = d.get('causa_firma_tardia', '').strip()
-        if d.get('contrato_firmado'):
-            formalizacion.contrato_firmado = d['contrato_firmado']
         formalizacion.registrada_el = timezone.localdate()
         try:
             formalizacion.full_clean()  # campos obligatorios + Formalizacion.clean()
@@ -485,6 +767,27 @@ class FormalizacionViewSet(viewsets.ViewSet):
             )
         return Response(FormalizacionSerializer(formalizacion, context={'request': request}).data)
 
+
+# ---------- HU-2.6-01 · Lista oficial pública (sin datos personales) ----------
+
+class PublicoViewSet(viewsets.ViewSet):
+    """GET /api/publico/resultados/ · Lista oficial de solicitudes aprobadas (RO 9.4.3 b: se publica en las
+    Delegaciones y en la página de PROBOSQUE). Solo datos públicos: folio de proyecto, programa, municipio y
+    monto. Sin nombres, CURP, correo, teléfono ni CLABE (distinción entre información pública y privada)."""
+
+    @action(detail=False, methods=['get'])
+    def resultados(self, request):
+        aprobadas = (Solicitud.objects.filter(estado=Solicitud.Estado.BENEFICIARIO)
+                     .select_related('convocatoria__programa').order_by('convocatoria__programa__nombre', 'folio_proyecto'))
+        return Response([
+            {'folio_proyecto': s.folio_proyecto, 'programa': s.convocatoria.programa.nombre,
+             'clave': s.convocatoria.programa.clave, 'ejercicio': s.convocatoria.ejercicio,
+             'municipio': s.municipio, 'delegacion': s.delegacion, 'monto': float(s.monto_aprobado or 0)}
+            for s in aprobadas
+        ])
+
+
+# ---------- HU-2.5-01 · Priorización (RO 8.1.2) y N21 · Sustituciones (RO 10.2) ----------
 
 class PriorizacionViewSet(viewsets.ViewSet):
     """HU-2.5-01 · Criterios de priorización del listado (RO 8.1.2). Ver priorizacion.py.

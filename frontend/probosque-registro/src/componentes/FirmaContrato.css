@@ -1,0 +1,53 @@
+/* Firma del contrato de adhesión (Mis solicitudes) */
+.fc {
+  display: grid;
+  gap: 14px;
+}
+.fc--pendiente {
+  border-left: 4px solid #d6a21e; /* igual que los pendientes: algo nuevo por hacer */
+}
+.fc-encabezado {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.fc-encabezado .app-subtitulo {
+  margin: 0;
+}
+.fc-nota {
+  margin: 0;
+  color: var(--tinta-suave);
+}
+.fc-obligaciones {
+  margin: 0;
+  padding-left: 22px;
+  display: grid;
+  gap: 6px;
+}
+.fc-acepto {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid #b9d7c1;
+  border-radius: 8px;
+  background: #f1f8f3;
+  font-weight: 600;
+  cursor: pointer;
+}
+.fc-acepto input {
+  margin-top: 3px;
+  accent-color: var(--pino);
+}
+.fc-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+}
+.fc-huella {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  word-break: break-all;
+}

@@ -1,8 +1,15 @@
+import json
+from decimal import Decimal, InvalidOperation
+
 from rest_framework import serializers
 
+from registro.apoyos import CONCEPTOS_PS
 from registro.serializers import ReglasDelModeloMixin
 
-from .models import Contrato, CuentaBancaria, Dictamen, Formalizacion, Listado, Sustitucion
+from .models import (
+    Concepto, Contrato, CuentaBancaria, DiagnosticoTecnico, Dictamen, EvidenciaDiagnostico, FirmaContrato, Formalizacion, Listado,
+    SuperficieConcepto, Sustitucion, ZonaClimatica, nombre_concepto,
+)
 
 
 class AprobadaSerializer(serializers.Serializer):
@@ -88,11 +95,33 @@ class FormalizacionSerializer(serializers.ModelSerializer):
                   'causa_firma_tardia']
 
 
+class FirmaContratoSerializer(serializers.ModelSerializer):
+    """Plantaciones: firma electrónica del contrato (contrato_pdf es la URL del PDF que se firmó)."""
+    class Meta:
+        model = FirmaContrato
+        fields = ['solicitud', 'firmado_en', 'firmante', 'huella', 'contrato_pdf']
+
+
+class FirmarContratoSerializer(serializers.Serializer):
+    """Cuerpo de POST /api/firmas-contrato/mia/: la casilla "Acepto" y el contrato que se está firmando."""
+    acepto = serializers.BooleanField()
+    contrato = serializers.FileField(help_text='Contrato de adhesión en PDF generado con la plantilla del sistema.')
+
+    def validate_acepto(self, valor):
+        if not valor:
+            raise serializers.ValidationError('Marca la casilla para aceptar los términos del contrato.')
+        return valor
+
+
 class RegistrarFormalizacionSerializer(serializers.Serializer):
     """Cuerpo de POST /api/formalizaciones/registrar/ (multipart). Al corregir una formalización ya
     registrada, el PDF es opcional: si no se manda, se conserva el anterior."""
     solicitud = serializers.IntegerField()
-    firmado_el = serializers.DateField(help_text='Fecha en que se firmó el contrato de adhesión.')
+    firmado_el = serializers.DateField(
+        required=False,
+        help_text='Fecha en que se firmó el contrato en papel (RO RHF 10.1 k). En Plantaciones, si la persona firmó '
+                  'con el botón, se toma de su firma.',
+    )
     fecha_limite_obligaciones = serializers.DateField(help_text='Fecha límite para cumplir las obligaciones.')
     contrato_firmado = serializers.FileField(required=False, help_text='Contrato firmado escaneado (PDF).')
     causa_firma_tardia = serializers.CharField(required=False, allow_blank=True,
@@ -138,17 +167,116 @@ class FaltantesSerializer(serializers.Serializer):
 
 class DictamenSerializer(ReglasDelModeloMixin, serializers.ModelSerializer):
     folio = serializers.CharField(source='solicitud.folio', read_only=True)
+    desglose = serializers.SerializerMethodField()  # puntos por criterio de priorización (listado del Comité)
+
+    def get_desglose(self, dictamen):
+        return dictamen.desglose() if dictamen.pk else []
 
     class Meta:
         model = Dictamen
         fields = [
             'id', 'solicitud', 'folio', 'tipo', 'resultado', 'observaciones', 'fecha',
             # HU-2.3-01: solo el dictamen técnico. Superficie total, sobreposiciones y puntaje los calcula el sistema.
-            'superficie_arbolada', 'evaluacion', 'superficie_total', 'sobreposiciones', 'puntaje',
+            'superficie_arbolada', 'evaluacion', 'superficie_total', 'sobreposiciones', 'puntaje', 'desglose',
             'area_trazada',  # GeoJSON Polygon dibujado en el mapa (opcional); rest_framework_gis lo traduce
         ]
         read_only_fields = ['superficie_total', 'sobreposiciones', 'puntaje']
 
+
+# ---------- HU-2.2-01 · Diagnóstico Técnico (Restauración) ----------
+
+class SuperficieConceptoSerializer(serializers.ModelSerializer):
+    nombre = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SuperficieConcepto
+        fields = ['concepto', 'nombre', 'hectareas']
+
+    def get_nombre(self, superficie):
+        return nombre_concepto(superficie.concepto)  # conceptos de Restauración o de Plantaciones
+
+
+class EvidenciaDiagnosticoSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = EvidenciaDiagnostico
+        fields = ['id', 'foto', 'descripcion']
+
+
+class DiagnosticoTecnicoSerializer(serializers.ModelSerializer):
+    """Lo que regresa GET /api/diagnosticos/: el diagnóstico con sus superficies, fotos y planta calculada."""
+    folio = serializers.CharField(source='solicitud.folio', read_only=True)
+    superficies = SuperficieConceptoSerializer(many=True, read_only=True)
+    evidencias = EvidenciaDiagnosticoSerializer(many=True, read_only=True)
+    superficie_verificada = serializers.SerializerMethodField()
+    plantas = serializers.SerializerMethodField()
+    # Las dos capas del mapa en GeoJSON y qué tanto se enciman
+    poligono = serializers.SerializerMethodField()
+    poligono_declarado = serializers.SerializerMethodField()
+    coincidencia = serializers.FloatField(read_only=True)
+
+    class Meta:
+        model = DiagnosticoTecnico
+        fields = [
+            'solicitud', 'folio', 'fecha_visita', 'tecnico', 'zona_climatica', 'tipo_vegetacion', 'cobertura_arborea',
+            'sobrevivencia', 'archivo_poligono', 'superficie_poligono', 'respuestas', 'observaciones', 'resultado',
+            'motivos', 'registrado_el', 'superficies', 'evidencias', 'superficie_verificada', 'plantas',
+            'desviaciones', 'poligono', 'poligono_declarado', 'coincidencia',
+        ]
+
+    def get_poligono(self, diagnostico):
+        return json.loads(diagnostico.poligono.geojson) if diagnostico.poligono else None
+
+    def get_poligono_declarado(self, diagnostico):
+        return json.loads(diagnostico.poligono_declarado.geojson) if diagnostico.poligono_declarado else None
+
+    def get_superficie_verificada(self, diagnostico):
+        return diagnostico.superficie_verificada()
+
+    def get_plantas(self, diagnostico):
+        plantas = diagnostico.plantas()
+        if plantas is None:
+            return None
+        return {'minimo_por_ha': plantas['por_ha'][0], 'maximo_por_ha': plantas['por_ha'][1],
+                'hectareas': plantas['hectareas'], 'minimo': plantas['minimo'], 'maximo': plantas['maximo']}
+
+
+class RegistrarDiagnosticoSerializer(serializers.Serializer):
+    """Cuerpo de POST /api/diagnosticos/registrar/ (multipart). respuestas y superficies llegan como texto JSON
+    porque un formulario multipart no manda objetos."""
+    solicitud = serializers.IntegerField()
+    fecha_visita = serializers.DateField()
+    tecnico = serializers.CharField(max_length=150)
+    zona_climatica = serializers.ChoiceField(choices=ZonaClimatica.choices)
+    tipo_vegetacion = serializers.CharField(max_length=100)
+    cobertura_arborea = serializers.DecimalField(max_digits=5, decimal_places=2)
+    sobrevivencia = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, allow_null=True)
+    observaciones = serializers.CharField(required=False, allow_blank=True)
+    desviaciones = serializers.CharField(required=False, allow_blank=True)
+    respuestas = serializers.JSONField(help_text='{"SELECCION": {"b": true, "e": true}, "PRIORIZACION": {"a": false}}')
+    superficies = serializers.JSONField(help_text='{"BOSQUES_AGUA": 3.5, "PRESERVACION": 2}')
+    archivo_poligono = serializers.FileField(required=False, help_text='Poligonal levantada en campo.')
+    fotos = serializers.ListField(child=serializers.FileField(), required=False)
+
+    def validate_superficies(self, valor):
+        if not isinstance(valor, dict):
+            raise serializers.ValidationError('Manda un objeto {concepto: hectáreas}.')
+        limpio = {}
+        for concepto, ha in valor.items():
+            if concepto not in Concepto.values and concepto not in CONCEPTOS_PS:
+                raise serializers.ValidationError(f'"{concepto}" no es un concepto de Restauración ni de Plantaciones.')
+            try:
+                limpio[concepto] = Decimal(str(ha or 0)).quantize(Decimal('0.01'))
+            except InvalidOperation:
+                raise serializers.ValidationError(f'{concepto}: escribe las hectáreas con número.')
+        return limpio
+
+    def validate_respuestas(self, valor):
+        if not isinstance(valor, dict):
+            raise serializers.ValidationError('Manda un objeto {tabla: {inciso: true/false}}.')
+        return valor
+
+
+# ---------- HU-2.5-01 · Priorización (RO 8.1.2) y N21 · Sustituciones (RO 10.2) ----------
 
 class EvaluarPrioridadSerializer(serializers.Serializer):
     """Cuerpo de POST /api/priorizaciones/evaluar/: {solicitud, respuestas: {"a": "SI", "1": "TEMPLADO", ...}}."""

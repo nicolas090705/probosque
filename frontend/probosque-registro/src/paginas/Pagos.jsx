@@ -51,7 +51,7 @@ export default function Pagos() {
     <div className="app-pagina">
       <h1 className="app-titulo">Pagos</h1>
       <p className="app-entrada">
-        Tramita la emisión del cheque o del depósito de cada solicitud turnada por Servicios Ambientales y registra la
+        Tramita la emisión del cheque o del depósito de cada solicitud turnada por el Área Responsable del Programa y registra la
         operación para documentar la entrega del apoyo.
       </p>
 
@@ -72,7 +72,7 @@ export default function Pagos() {
       )}
 
       {filas.length === 0 ? (
-        <p className="app-vacio">No hay solicitudes de cheque turnadas. Servicios Ambientales las turna cuando están completas.</p>
+        <p className="app-vacio">No hay solicitudes de cheque turnadas. El Área Responsable del Programa las turna cuando están completas.</p>
       ) : (
         <>
           <dl className="li-resumen co-resumen">

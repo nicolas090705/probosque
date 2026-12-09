@@ -93,9 +93,18 @@ class InspeccionViewSet(viewsets.ModelViewSet):
                 f'El área técnica registró una evaluación {inspeccion.get_modalidad_display().lower()} de las '
                 f'{inspeccion.get_obligacion_display().lower()} el {inspeccion.fecha:%d/%m/%Y}: '
                 f'{inspeccion.get_resultado_display().lower()}.'
-                + (f' Observaciones: {inspeccion.observaciones.strip()}' if inspeccion.observaciones.strip() else ''),
+                + (f' Observaciones: {inspeccion.observaciones.strip()}' if inspeccion.observaciones.strip() else '')
+                + self.fuera_de_plazo(inspeccion),
                 evento='INSPECCION_REGISTRADA',
             )
+
+    @staticmethod
+    def fuera_de_plazo(inspeccion):
+        limite = inspeccion.limite_envio_ps()
+        if limite is None or inspeccion.fecha <= limite:
+            return ''
+        return (f' La verificación se hizo después del plazo de 30 días hábiles posteriores al último día hábil de '
+                f'septiembre (venció el {limite:%d/%m/%Y}; RO PS 7.2, criterio general 6).')
 
 
 class ValePlantaViewSet(viewsets.ModelViewSet):

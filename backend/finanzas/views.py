@@ -11,11 +11,14 @@ from rest_framework.response import Response
 
 from registro.models import Solicitud
 
-from .models import Ministracion, Reintegro, Sancion, SoporteMinistracion, SoporteReintegro, asignar_esquema, esquemas_de
+from .models import (
+    Ministracion, Reintegro, Sancion, SoporteMinistracion, SoporteReintegro, ajustar_segunda_ps, asignar_esquema, esquemas_de,
+)
 from .notificaciones import avisar_pago_disponible, avisar_reintegro
 from .serializers import (
-    AsignarEsquemaSerializer, LevantarSancionSerializer, MinistracionSerializer, RegistrarPagoSerializer,
-    RegistrarReintegroSerializer, ReintegroSerializer, SancionSerializer, SubirSoporteSerializer,
+    AsignarEsquemaSerializer, DevolucionSerializer, LevantarSancionSerializer, MinistracionSerializer, RegistrarPagoSerializer,
+    RegistrarReintegroSerializer, ReintegroSerializer, ResolverExclusionSerializer, SancionSerializer,
+    SolicitarExclusionSerializer, SubirSoporteSerializer,
 )
 
 
@@ -36,7 +39,7 @@ class MinistracionViewSet(viewsets.ReadOnlyModelViewSet):
       GET  /api/ministraciones/?solicitud=&estado=         → consulta (todos los roles)
       GET  /api/ministraciones/esquemas/?solicitud=<id>    → HU-4.1-01 esquemas que permiten las RO
       POST /api/ministraciones/asignar/ {solicitud, esquema} → HU-4.1-01 el Comité asigna el esquema
-      POST /api/ministraciones/<id>/soportes/ multipart     → HU-4.1-02 Servicios Ambientales adjunta un soporte
+      POST /api/ministraciones/<id>/soportes/ multipart     → HU-4.1-02 el Área Responsable del Programa adjunta un soporte
       POST /api/ministraciones/<id>/turnar/                 → HU-4.1-02 turna la solicitud de cheque a Finanzas
       POST /api/ministraciones/<id>/pagar/ multipart        → HU-4.1-03 Finanzas registra el cheque o depósito
       POST /api/ministraciones/<id>/notificar/              → HU-4.1-04 la Ventanilla avisa a la persona"""
@@ -99,12 +102,14 @@ class MinistracionViewSet(viewsets.ReadOnlyModelViewSet):
         if motivos:
             raise error_400(motivos)
         with transaction.atomic():
+            ajuste = ajustar_segunda_ps(ministracion)  # Plantaciones: parte proporcional a lo ejecutado (RO PS 7.2)
             ministracion.estado = Ministracion.Estado.EN_TRAMITE
             ministracion.turnada_el = timezone.localdate()
             ministracion.save(update_fields=['estado', 'turnada_el'])
             ministracion.solicitud.anotar(
-                f'Servicios Ambientales integró los soportes de la solicitud de cheque de la ministración '
-                f'{ministracion.numero} (${ministracion.monto:,.2f}) y la turnó a la Dirección de Administración y Finanzas.',
+                f'El Área Responsable del Programa integró los soportes de la solicitud de cheque de la ministración '
+                f'{ministracion.numero} (${ministracion.monto:,.2f}) y la turnó a la Dirección de Administración y Finanzas.'
+                f'{ajuste}',
                 evento='SOLICITUD_CHEQUE_TURNADA',
             )
         return self.respuesta(ministracion)
@@ -197,6 +202,37 @@ class ReintegroViewSet(viewsets.GenericViewSet, mixins.ListModelMixin):
         respuesta = self.get_serializer(reintegro).data
         respuesta['correo_enviado'] = avisar_reintegro(reintegro)
         return Response(respuesta, status=status.HTTP_201_CREATED)
+
+    def _paso(self, request, serializer, accion):
+        """Un paso de la devolución o de la salida del Listado de Incumplidas: valida, ejecuta y regresa el reintegro."""
+        reintegro = self.get_object()
+        datos = serializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        try:
+            accion(reintegro, datos.validated_data)
+        except DjangoValidationError as error:
+            raise ValidationError(getattr(error, 'message_dict', {'non_field_errors': error.messages}))
+        return Response(self.get_serializer(reintegro).data)
+
+    @extend_schema(request={'multipart/form-data': DevolucionSerializer}, responses=ReintegroSerializer)
+    @action(detail=True, methods=['post'])
+    def devolucion(self, request, pk=None):
+        """HU-4.2-01 · Registra que la persona ya devolvió el dinero (fecha y comprobante del depósito)."""
+        return self._paso(request, DevolucionSerializer,
+                          lambda r, d: r.registrar_devolucion(d['devuelto_el'], d['comprobante']))
+
+    @extend_schema(request={'multipart/form-data': SolicitarExclusionSerializer}, responses=ReintegroSerializer)
+    @action(detail=True, methods=['post'], url_path='solicitar-exclusion')
+    def solicitar_exclusion(self, request, pk=None):
+        """RO PS 8.1.9 · La persona pide salir del Listado de Personas Beneficiarias Incumplidas (escrito libre)."""
+        return self._paso(request, SolicitarExclusionSerializer, lambda r, d: r.solicitar_exclusion(d['escrito']))
+
+    @extend_schema(request={'multipart/form-data': ResolverExclusionSerializer}, responses=ReintegroSerializer)
+    @action(detail=True, methods=['post'], url_path='resolver-exclusion')
+    def resolver_exclusion(self, request, pk=None):
+        """RO PS 8.1.9 · El Comité aprueba o niega la salida, con su acuerdo en PDF."""
+        return self._paso(request, ResolverExclusionSerializer,
+                          lambda r, d: r.resolver_exclusion(d['aprobada'], d['acuerdo']))
 
     @extend_schema(responses=ReintegroSerializer(many=True))
     @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])

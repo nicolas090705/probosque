@@ -10,7 +10,10 @@ from rest_framework.response import Response
 
 from registro.models import Solicitud
 
-from .models import Certificado, Cierre, VerificacionFinal, expediente_de, informe_estadistico
+from .models import (
+    Certificado, Cierre, VerificacionFinal, aplicar_ajuste_rhf, expediente_de, fecha_limite_verificacion, guia_verificacion,
+    informe_estadistico,
+)
 from .notificaciones import enviar_certificado
 from .serializers import (
     CerrarSerializer, CertificadoSerializer, CierreSerializer, EnviarPadronSerializer, FirmarVerificacionSerializer,
@@ -34,9 +37,18 @@ def datos_de(serializer_class, request):
 
 class VerificacionFinalViewSet(viewsets.ViewSet):
     """HU-5.2-01 · Verificación técnica final (Delegación Regional).
-      GET  /api/verificaciones-finales/          → todas
+      GET  /api/verificaciones-finales/                      → todas
+      GET  /api/verificaciones-finales/guia/?solicitud=<id>  → qué falta para verificar y, en Restauración, los
+                                                              compromisos, la superficie asignada y los plazos
       POST /api/verificaciones-finales/firmar/   → multipart {solicitud, fecha, compromisos (JSON), resultado,
-                                                    observaciones, firmante, cargo, acta?}: la registra y la firma"""
+                                                    observaciones, firmante, cargo, acta?, superficie_trabajada?}:
+                                                    la registra y la firma (superficie_trabajada: solo Restauración)"""
+
+    @extend_schema(parameters=[OpenApiParameter('solicitud', int, required=True)], responses=None)
+    @action(detail=False, methods=['get'])
+    def guia(self, request):
+        solicitud = get_object_or_404(Solicitud, pk=request.query_params.get('solicitud'))
+        return Response(guia_verificacion(solicitud))
 
     @extend_schema(responses=VerificacionFinalSerializer(many=True))
     def list(self, request):
@@ -56,17 +68,27 @@ class VerificacionFinalViewSet(viewsets.ViewSet):
         verificacion.observaciones = d.get('observaciones', '').strip()
         verificacion.firmante = d['firmante'].strip()
         verificacion.cargo = d['cargo'].strip()
+        verificacion.superficie_trabajada = d.get('superficie_trabajada')  # solo Restauración
         if d.get('acta'):
             verificacion.acta = d['acta']
         validar(verificacion)
         verificacion.firmar()
         with transaction.atomic():
             verificacion.save()
-            solicitud.anotar(
-                f'La Delegación Regional firmó la verificación técnica final (visita del {verificacion.fecha:%d/%m/%Y}): '
-                f'{verificacion.get_resultado_display().lower()}. Firma: {verificacion.firmante}, {verificacion.cargo}.',
-                evento='VERIFICACION_FINAL',
-            )
+            nota = (f'La Delegación Regional firmó la verificación técnica final (visita del {verificacion.fecha:%d/%m/%Y}): '
+                    f'{verificacion.resultado_texto.lower()}. Firma: {verificacion.firmante}, {verificacion.cargo}.')
+            if verificacion.porcentaje is not None:
+                # Restauración: el formato se entrega 10 días hábiles después de la fecha límite (RO RHF 10.1 t)
+                limite = fecha_limite_verificacion(solicitud)
+                if timezone.localdate() > limite:
+                    nota += f' Se entregó fuera del plazo de la RO RHF 10.1 t (vencía el {limite:%d/%m/%Y}).'
+                if not solicitud.reportes.filter(tipo='FINAL').exists():
+                    nota += (' La persona beneficiaria no dio aviso de término: se verificó al vencer la fecha límite de '
+                             'las actividades (RO RHF 10.1 n y t).')
+            solicitud.anotar(nota, evento='VERIFICACION_FINAL')
+            ajuste = aplicar_ajuste_rhf(verificacion)  # RO RHF 7.2: segunda ministración proporcional
+            if ajuste:
+                solicitud.anotar(ajuste, evento='MINISTRACION_AJUSTADA')
         return Response(VerificacionFinalSerializer(verificacion, context={'request': request}).data)
 
 

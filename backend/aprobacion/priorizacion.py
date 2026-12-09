@@ -4,8 +4,9 @@ Todas las RO dicen lo mismo al final: si el presupuesto no alcanza para todas la
 "desde el puntaje más alto, y de manera descendente hasta donde alcance el recurso; en caso de empate, la fecha en
 que fue registrada". Lo que cambia por programa es de dónde sale el puntaje (REGLA):
 
-  DICTAMEN_TECNICO  Manejo Forestal: el puntaje del dictamen técnico (criterios_mfs.py, RO MFS 8.1.1.3).
-  CRITERIOS         Guardabosques, PSAH, Capturando Carbono y Plantaciones: el Comité marca los criterios de abajo.
+  DICTAMEN_TECNICO  Manejo Forestal (criterios_mfs.py, RO MFS 8.1.1.3) y Plantaciones (criterios_ps.py, RO PS 8.1.2):
+                    el puntaje del dictamen técnico.
+  CRITERIOS         Guardabosques, PSAH y Capturando Carbono: el Comité marca los criterios de abajo.
   FECHA             Restauración: la RO RHF 8.1.2 n) 7 manda asignar conforme a la fecha de registro.
 
 Puntos: Guardabosques (RO PEG 8.1.2 a-i) y PSAH (cuadro de 8.1.1.1, máximo 100) traen sus puntos en la RO.
@@ -22,11 +23,11 @@ PROGRAMA_REGLA = {
     'guardabosques': 'CRITERIOS',
     'servicios-ambientales': 'CRITERIOS',
     'capturando-carbono': 'CRITERIOS',
-    'plantaciones': 'CRITERIOS',
+    'plantaciones': 'DICTAMEN_TECNICO',  # el puntaje sale de criterios_ps.py (visita de campo + gabinete)
 }
 
 EXPLICACION = {
-    'DICTAMEN_TECNICO': 'El orden sale del puntaje del dictamen técnico (RO MFS 8.1.1.3 y 8.1.2). Si empatan, va primero la que se registró antes.',
+    'DICTAMEN_TECNICO': 'El orden sale del puntaje del dictamen técnico (RO 8.1.2). Si empatan, va primero la que se registró antes.',
     'FECHA': 'Las RO de Restauración (8.1.2 n, punto 7) asignan los apoyos conforme a la fecha en que se registró la solicitud.',
     'CRITERIOS': 'El orden sale del puntaje de los criterios de priorización de las RO (8.1.2). Si empatan, va primero la que se registró antes.',
 }

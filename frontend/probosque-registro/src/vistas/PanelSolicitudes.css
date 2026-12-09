@@ -316,3 +316,10 @@
   .ps-datos { grid-template-columns: 1fr; gap: 0; }
   .ps-datos dd { margin-bottom: 10px; }
 }
+
+/* Acciones con una explicación a la izquierda (por qué el botón está bloqueado o qué pasará) */
+.ps-acciones--nota {
+  align-items: center;
+  justify-content: space-between;
+}
+.ps-acciones--nota .ps-plazo { margin: 0; flex: 1; }

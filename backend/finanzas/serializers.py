@@ -67,16 +67,42 @@ class ReintegroSerializer(serializers.ModelSerializer):
     folio_proyecto = serializers.CharField(source='solicitud.folio_proyecto', read_only=True)
     causa_texto = serializers.CharField(source='get_causa_display', read_only=True)
     soportes = serializers.SerializerMethodField()
+    situacion = serializers.CharField(read_only=True)
+    nombre = serializers.SerializerMethodField()
+
+    def get_nombre(self, reintegro):
+        s = reintegro.solicitud
+        return ' '.join(filter(None, [s.nombres, s.primer_apellido, s.segundo_apellido]))
 
     class Meta:
         model = Reintegro
         fields = [
             'id', 'solicitud', 'folio', 'folio_proyecto', 'causa', 'causa_texto', 'motivo', 'importe',
             'banco', 'clabe', 'titular', 'notificado_el', 'bloqueo', 'determinacion', 'soportes',
+            # Devolución y salida del Listado de Personas Beneficiarias Incumplidas
+            'situacion', 'devuelto_el', 'comprobante_devolucion', 'exclusion_solicitada_el', 'escrito_exclusion',
+            'exclusion_resuelta_el', 'exclusion_aprobada', 'acuerdo_exclusion', 'nombre',
         ]
 
     def get_soportes(self, reintegro):
         return [url_absoluta(self.context, s.archivo) for s in reintegro.soportes.all()]
+
+
+class DevolucionSerializer(serializers.Serializer):
+    """Cuerpo de POST /api/reintegros/<id>/devolucion/ (multipart)."""
+    devuelto_el = serializers.DateField()
+    comprobante = serializers.FileField(help_text='Comprobante del depósito (PDF, JPG o PNG).')
+
+
+class SolicitarExclusionSerializer(serializers.Serializer):
+    """Cuerpo de POST /api/reintegros/<id>/solicitar-exclusion/ (multipart)."""
+    escrito = serializers.FileField(help_text='Escrito libre de la persona (PDF).')
+
+
+class ResolverExclusionSerializer(serializers.Serializer):
+    """Cuerpo de POST /api/reintegros/<id>/resolver-exclusion/ (multipart)."""
+    aprobada = serializers.BooleanField()
+    acuerdo = serializers.FileField(help_text='Acuerdo del Comité de Admisión y Seguimiento (PDF).')
 
 
 class RegistrarReintegroSerializer(serializers.Serializer):

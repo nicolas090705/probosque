@@ -12,7 +12,10 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from .apoyos import PROGRAMA_MFS, calcular_apoyo_mfs
+from .apoyos import (
+    PROGRAMA_MFS, PROGRAMA_PS, PROGRAMA_RHF, calcular_apoyo_mfs, calcular_apoyo_ps, calcular_apoyo_rhf, datos_ps_verificados,
+    hectareas_rhf_del_formulario, plantas_ps, validar_formulario_ps, validar_formulario_rhf,
+)
 from .geo import leer_poligono, leer_poligono_subido
 from .plazos import sumar_dias_habiles
 
@@ -107,7 +110,7 @@ class Solicitud(models.Model):
     # Es como el switch de un reducer: cualquier otro cambio se rechaza.
     TRANSICIONES = {
         Estado.RECIBIDA: [Estado.EN_DICTAMEN, Estado.SUBSANACION],              # HU-2.1-01 cotejo
-        Estado.SUBSANACION: [Estado.RECIBIDA],                                  # el solicitante reenvía
+        Estado.SUBSANACION: [Estado.RECIBIDA, Estado.NO_FACTIBLE],              # reenvía, o se desecha si vence el plazo
         Estado.EN_DICTAMEN: [Estado.JURIDICO_FAVORABLE, Estado.NO_FACTIBLE],    # HU-2.4-01 dictamen
         Estado.JURIDICO_FAVORABLE: [Estado.BENEFICIARIO],                       # HU-2.5-01 el Comité aprueba
         Estado.BENEFICIARIO: [Estado.JURIDICO_FAVORABLE, Estado.BAJA],          # reabre el listado o da de baja
@@ -143,6 +146,12 @@ class Solicitud(models.Model):
     # En PostgreSQL es una columna JSONB: guarda un diccionario completo.
     datos_programa = models.JSONField(default=dict, blank=True)
 
+    class Origen(models.TextChoices):
+        # HU-1.2-02: la ventanilla de la Delegación también registra solicitudes de quien llega en persona
+        EN_LINEA = 'EN_LINEA', 'En línea (el solicitante)'
+        VENTANILLA = 'VENTANILLA', 'Ventanilla de la Delegación'
+
+    origen = models.CharField(max_length=10, choices=Origen.choices, default=Origen.EN_LINEA)
     estado = models.CharField(max_length=20, choices=Estado.choices, default=Estado.RECIBIDA)
     fecha_registro = models.DateField(default=timezone.localdate, editable=False)
     limite_subsanacion = models.DateField(null=True, blank=True)
@@ -212,13 +221,28 @@ class Solicitud(models.Model):
                 calcular_apoyo_mfs(self.datos_programa or {})
             except ValueError as error:
                 raise ValidationError({'datos_programa': str(error)})
+        # RO RHF 7.2 y 8.1.1.1 c): superficie mínima, modalidad y hectáreas por concepto.
+        # Solo al registrar: las solicitudes anteriores a esta regla no se bloquean.
+        if self._state.adding and self.convocatoria_id and self.convocatoria.programa.clave == PROGRAMA_RHF:
+            try:
+                validar_formulario_rhf(self.datos_programa or {})
+            except ValueError as error:
+                raise ValidationError({'datos_programa': str(error)})
+        # RO PS 7.2: concepto de apoyo y superficie mínima y máxima de cada concepto.
+        # Solo al registrar: las solicitudes anteriores a esta regla no se bloquean.
+        if self._state.adding and self.convocatoria_id and self.convocatoria.programa.clave == PROGRAMA_PS:
+            try:
+                validar_formulario_ps(self.datos_programa or {})
+            except ValueError as error:
+                raise ValidationError({'datos_programa': str(error)})
 
     def save(self, *args, **kwargs):
         if self._state.adding and not self.historial:
             self.historial = [{
                 'fecha': self.fecha_registro.isoformat(),
                 'estado': self.Estado.RECIBIDA,
-                'nota': 'Solicitud registrada.',
+                'nota': ('Solicitud registrada en la ventanilla de la Delegación.'
+                         if self.origen == self.Origen.VENTANILLA else 'Solicitud registrada.'),
             }]
         super().save(*args, **kwargs)  # primer guardado: aquí la base le asigna el id
         if not self.folio:
@@ -231,13 +255,46 @@ class Solicitud(models.Model):
     @property
     def apoyo(self):
         """Monto calculado con las RO: {'conceptos', 'total', 'primera', 'segunda'}.
-        None si el programa aún no tiene cálculo en el backend (por ahora solo MFS)."""
-        if self.convocatoria.programa.clave != PROGRAMA_MFS:
-            return None
+        None si el programa aún no tiene cálculo en el backend (por ahora MFS, RHF y Plantaciones)."""
+        clave = self.convocatoria.programa.clave
         try:
-            return calcular_apoyo_mfs(self.datos_programa or {})
+            if clave == PROGRAMA_MFS:
+                return calcular_apoyo_mfs(self.datos_programa or {})
+            if clave == PROGRAMA_RHF:
+                return calcular_apoyo_rhf(self.hectareas_rhf())
+            if clave == PROGRAMA_PS:
+                return calcular_apoyo_ps(self.datos_ps())
         except ValueError:
             return None  # solicitudes registradas antes de esta regla
+        return None
+
+    @property
+    def planta(self):
+        """Plantaciones: piezas de planta que corresponden según la tabla del 7.2 de sus RO
+        ({'minimo', 'maximo', 'detalle'}). None en los demás programas o si la solicitud es anterior a la regla."""
+        if self.convocatoria.programa.clave != PROGRAMA_PS:
+            return None
+        try:
+            return plantas_ps(self.datos_ps())
+        except ValueError:
+            return None
+
+    def datos_ps(self):
+        """Plantaciones: datos del formulario con la superficie verificada en la visita de campo, si ya se hizo
+        (HU-2.2-02). El monto y la planta se calculan con lo que de verdad es apto, nunca con más de lo pedido."""
+        datos = self.datos_programa or {}
+        diagnostico = getattr(self, 'diagnostico', None)  # relación 1 a 1 que vive en la app aprobacion
+        if diagnostico is None:
+            return datos
+        return datos_ps_verificados(datos, diagnostico.superficie_verificada())
+
+    def hectareas_rhf(self):
+        """RHF: hectáreas por concepto. Si la Delegación ya hizo la visita de campo (HU-2.2-01), cuentan las
+        verificadas en el Diagnóstico Técnico (RO 8.1.7 g: "dato definitivo"); si no, las del formulario."""
+        diagnostico = getattr(self, 'diagnostico', None)  # relación 1 a 1 que vive en la app aprobacion
+        if diagnostico is not None:
+            return diagnostico.hectareas_por_concepto()
+        return hectareas_rhf_del_formulario(self.datos_programa or {})
 
     # ---------- Plazos (N5) ----------
 
@@ -286,7 +343,7 @@ class Solicitud(models.Model):
         """El Comité la aprueba en el listado definitivo: pasa a BENEFICIARIO con su folio de proyecto y monto."""
         if monto is None or monto < 0:
             raise ValidationError(f'{self.folio}: el monto aprobado no puede ser negativo.')
-        # En MFS el monto lo fija la tabla de las RO (num. 7.2): el Comité no puede aprobar otro
+        # En MFS, RHF y Plantaciones el monto lo fijan las RO (num. 7.2): el Comité no puede aprobar otro
         calculado = self.apoyo
         if calculado is not None and Decimal(str(calculado['total'])) != Decimal(monto):
             raise ValidationError(
@@ -332,6 +389,21 @@ class Solicitud(models.Model):
         self.cambiar_estado(
             self.Estado.SUBSANACION,
             f'Documentación incompleta: {faltantes} Tiene hasta el {limite:%d/%m/%Y} para subsanar.',
+        )
+
+    def desechar_por_plazo_vencido(self):
+        """HU-2.1-01: venció el plazo para subsanar y no llegó la documentación. RO RHF 8.1.1.2 (último párrafo):
+        "en caso de no complementar la documentación faltante dentro de los plazos establecidos se tendrá por
+        desechada su solicitud". Sin esta salida la solicitud se quedaría atorada en SUBSANACION para siempre."""
+        if self.estado != self.Estado.SUBSANACION:
+            raise ValidationError('Solo se desecha una solicitud que está en plazo de subsanación.')
+        if self.limite_subsanacion is None or timezone.localdate() <= self.limite_subsanacion:
+            limite = f'el {self.limite_subsanacion:%d/%m/%Y}' if self.limite_subsanacion else 'cuando se defina'
+            raise ValidationError(f'El plazo para subsanar todavía no vence (vence {limite}).')
+        self.cambiar_estado(
+            self.Estado.NO_FACTIBLE,
+            f'Solicitud desechada: no se entregó la documentación faltante dentro del plazo '
+            f'(venció el {self.limite_subsanacion:%d/%m/%Y}).',
         )
 
     def reenviar_documentacion(self, archivos=None):
@@ -406,6 +478,9 @@ class Documento(models.Model):
     fecha_carga = models.DateTimeField(auto_now_add=True)
 
     TIPO_POLIGONO = 'validacionSig'  # id del campo "Validación de polígonos (SIG)" en React
+    # RO RHF 8.1.1.2 (último párrafo): PTRFI ajustado a la superficie asignada. Se entrega ya como persona
+    # beneficiaria, para elaborar el contrato (HU-2.7-01); es el único documento que entra después del cotejo.
+    TIPO_PTRFI_ACTUALIZADO = 'ptrfiActualizado'
 
     def __str__(self):
         return f'{self.tipo} · {self.solicitud}'
@@ -415,7 +490,12 @@ class Documento(models.Model):
         # ya en dictamen, los documentos quedan fijos.
         editables = [Solicitud.Estado.RECIBIDA, Solicitud.Estado.SUBSANACION]
         if self.solicitud_id and self._state.adding and self.solicitud.estado not in editables:
-            raise ValidationError('El expediente ya pasó el cotejo: no se le pueden agregar documentos.')
+            ptrfi = (self.tipo == self.TIPO_PTRFI_ACTUALIZADO and self.solicitud.estado == Solicitud.Estado.BENEFICIARIO
+                     and self.solicitud.convocatoria.programa.clave == 'restauracion')
+            if not ptrfi:
+                raise ValidationError('El expediente ya pasó el cotejo: no se le pueden agregar documentos.')
+            if not str(self.archivo.name).lower().endswith('.pdf'):
+                raise ValidationError({'archivo': 'El PTRFI actualizado debe ser un PDF.'})
         # HU-1.3-01: si es el polígono, se revisa que GDAL lo pueda leer ANTES de guardarlo
         if self.tipo == self.TIPO_POLIGONO and self.archivo and not self.archivo._committed:
             try:

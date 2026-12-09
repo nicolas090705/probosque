@@ -1,4 +1,6 @@
+import { fundamentoDePrograma } from "../datos/clausulasContrato";
 import { ESTADOS, nombrePrograma } from "../datos/catalogos";
+import { contratoDe } from "./documentos";
 import { nombreSolicitante, RESULTADO_FINAL, superficieSolicitada } from "./resultados";
 
 // HU-2.7-01 · Estructuración y validación de contratos (Unidad Jurídica).
@@ -33,6 +35,7 @@ export const numeroContrato = (folioProyecto) => `CA-${folioProyecto}`;
 
 // Texto inicial del fundamento legal. La Unidad Jurídica lo completa con los numerales que apliquen.
 export const fundamentoPorOmision = (programa, ejercicio) =>
+  (["restauracion", "plantaciones"].includes(programa) ? fundamentoDePrograma(programa, ejercicio) : null) ??
   `Reglas de Operación del programa ${nombrePrograma(programa)} para el ejercicio fiscal ${ejercicio} y su ` +
   "Convocatoria vigente, en lo relativo a la formalización del apoyo mediante contrato de adhesión.";
 
@@ -124,15 +127,28 @@ export const contratoParaEnviar = (resultado, solicitud, guardado, hoy) => ({
   generadoEl: hoy,
 });
 
+// El contrato de una fila de beneficiariosDe(), tal como se envía, se firma y se descarga.
+// Un solo lugar para armarlo: así el PDF que llega por correo y el que se firma dicen lo mismo.
+export const documentoContrato = (fila, { convocatorias, contratos, hoy, firma = null }) =>
+  contratoDe({
+    solicitud: fila.solicitud,
+    convocatoria: convocatorias.find((c) => c.id === fila.convocatoriaId),
+    resultado: fila,
+    contrato: contratoParaEnviar(fila, fila.solicitud, contratos[fila.id], fila.envio?.fecha ?? hoy), // fecha del envío: el mismo PDF que llegó
+    conValidacion: false,
+    firma,
+  });
+
 // ---------- HU-2.8-01 · Formalización del contrato (Instancia Ejecutora) ----------
 
 // Revisa lo que captura la Instancia Ejecutora; son las mismas reglas que Formalizacion.clean() en Django.
 //   envio: fecha (AAAA-MM-DD) en que se mandó el contrato · hoy: fecha de hoy · yaTieneArchivo: corrección
 // Devuelve { campo: mensaje }; vacío = todo bien. Las fechas ISO se comparan como texto sin problema.
 // limiteFirma: 10 días hábiles después de la aprobación; si se firmó después, se pide la causa (RO 8.1.9.2 e)
+// tope: último día permitido para la fecha límite (Plantaciones: último día hábil de septiembre, RO PS 7.2)
 export function validarFormalizacion(
   { firmadoEl, fechaLimite, contratoFirmado, causaFirmaTardia = "" },
-  { envio, hoy, yaTieneArchivo = false, limiteFirma = null }
+  { envio, hoy, yaTieneArchivo = false, limiteFirma = null, tope = "" }
 ) {
   const errores = {};
   if (!firmadoEl) errores.firmadoEl = "Captura la fecha en que se firmó el contrato.";
@@ -140,6 +156,9 @@ export function validarFormalizacion(
   else if (envio && firmadoEl < envio) errores.firmadoEl = "La fecha de firma no puede ser anterior al envío del contrato.";
   if (!fechaLimite) errores.fechaLimite = "Asigna la fecha límite para cumplir las obligaciones.";
   else if (firmadoEl && fechaLimite <= firmadoEl) errores.fechaLimite = "Debe ser posterior a la fecha de firma.";
+  else if (tope && fechaLimite > tope) {
+    errores.fechaLimite = "En Plantaciones Sustentables las actividades concluyen a más tardar el último día hábil de septiembre.";
+  }
   if (!contratoFirmado && !yaTieneArchivo) errores.contratoFirmado = "Adjunta el contrato firmado en PDF.";
   if (firmaTardia(firmadoEl, limiteFirma) && !causaFirmaTardia.trim()) {
     errores.causaFirmaTardia = "Se firmó después de los 10 días hábiles: escribe la causa justificada (RO 8.1.9.2 e).";

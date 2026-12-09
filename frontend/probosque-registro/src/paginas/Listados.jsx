@@ -17,7 +17,7 @@ import "./Listados.css";
 // De dónde sale el orden del listado según las RO del programa (numeral 8.1.2). Lo decide Django
 // (aprobacion/priorizacion.py) y llega en solicitud.prioridad.regla.
 const ORDEN = {
-  DICTAMEN_TECNICO: "Ordenado por el puntaje del dictamen técnico (RO MFS 8.1.1.3 y 8.1.2), del más alto al más bajo.",
+  DICTAMEN_TECNICO: "Ordenado por el puntaje del dictamen técnico (RO 8.1.2; en Manejo Forestal, 8.1.1.3), del más alto al más bajo.",
   CRITERIOS: "Ordenado por el puntaje de los criterios de priorización de las RO (8.1.2), del más alto al más bajo.",
   FECHA: "Las RO de este programa asignan los apoyos conforme a la fecha en que se registró cada solicitud.",
 };
@@ -115,6 +115,10 @@ export default function Listados() {
       municipio: s.Municipio_predio,
       registradaEl: s.registradaEl,
       prioridad: puntajeDe(s),
+      // Restauración: criterios de preferencia (RO RHF 8.1.2) que contestó el Área Técnica en el dictamen técnico.
+      // No mueven el orden (8.1.2 n, punto 7: sin presupuesto para todas, se asigna por fecha de registro);
+      // el Comité los consulta y un predio de una dependencia pública queda al final (8.1.2 m).
+      preferencias: s.programa === "restauracion" ? s.desglosePuntaje : [],
       montoCalculado: Boolean(apoyo),
       monto: apoyo ? apoyo.total : listado.montos[s.id] ?? "",
     };
@@ -130,6 +134,7 @@ export default function Listados() {
   const faltanMontos = cuenta(RESULTADO.SIN_MONTO) > 0;
   const sinTecho = listado.techo === "" || Number(listado.techo) < 0;
   const regla = delPrograma[0]?.prioridad.regla ?? "FECHA";
+  const conPreferencias = convocatoria?.programa === "restauracion"; // columna de criterios de preferencia (RHF)
   // Sin puntaje no se sabe el orden: en los programas con criterios hay que evaluarlos todos antes de aprobar
   const sinPrioridad = !aprobado && regla === "CRITERIOS" ? preliminar.filter((p) => p.prioridad === null).length : 0;
   const filaPriorizando = preliminar.find((p) => p.id === priorizando);
@@ -202,7 +207,8 @@ export default function Listados() {
     <div className="app-pagina">
       <h1 className="app-titulo">Consolidación y aprobación de listados</h1>
       <p className="app-entrada">
-        El listado preliminar reúne las solicitudes con dictamen favorable en el orden en que se recibieron.
+        El listado preliminar reúne las solicitudes con dictamen favorable en el orden que fijan las Reglas de
+        Operación del programa (se explica arriba de la tabla).
         Captura el techo presupuestal: cada solicitud aprobada le resta su monto y las que ya no alcanzan
         quedan en lista de espera.
       </p>
@@ -276,7 +282,7 @@ export default function Listados() {
           <h2 className="app-subtitulo">{aprobado ? "Listado definitivo" : "Listado preliminar"}</h2>
           {filas.length > 0 && (
             <p className="li-orden">
-              {ORDEN[regla]} Si empatan, va primero la que se registró antes.
+              {ORDEN[regla]}{regla !== "FECHA" && " Si empatan, va primero la que se registró antes."}
               {sinPrioridad > 0 && ` Faltan ${sinPrioridad} solicitud(es) por evaluar: van al final hasta tener puntaje.`}
             </p>
           )}
@@ -292,6 +298,7 @@ export default function Listados() {
                     <th scope="col">#</th>
                     <th scope="col">Folio</th>
                     <th scope="col">Solicitante</th>
+                    {conPreferencias && <th scope="col">Criterios de preferencia</th>}
                     <th scope="col">Recibida</th>
                     {regla !== "FECHA" && <th scope="col" className="li-numero">Prioridad</th>}
                     <th scope="col" className="li-numero">Monto del apoyo</th>
@@ -309,6 +316,26 @@ export default function Listados() {
                         {f.nombre}
                         {f.municipio && <small>{f.municipio}</small>}
                       </td>
+                      {conPreferencias && (
+                        <td>
+                          {f.preferencias?.length ? (
+                            <details className="li-desglose">
+                              <summary>
+                                <strong>{f.preferencias.filter((c) => c.cumple).length}</strong> de {f.preferencias.length} cumplidos
+                              </summary>
+                              <ol>
+                                {f.preferencias.map((c) => (
+                                  <li key={c.criterio} className={c.cumple ? "li-cumple" : undefined}>
+                                    <span>{c.criterio}</span> {c.texto} <b>{c.cumple ? "Sí" : "No"}</b>
+                                  </li>
+                                ))}
+                              </ol>
+                            </details>
+                          ) : (
+                            <small>Sin dictamen técnico</small>
+                          )}
+                        </td>
+                      )}
                       <td>{fechaLarga(f.registradaEl)}</td>
                       {regla !== "FECHA" && (
                         <td className="li-numero">
@@ -330,7 +357,10 @@ export default function Listados() {
                       )}
                       <td className="li-numero">
                         {aprobado || f.montoCalculado ? (
-                          Number(f.monto) > 0 ? pesos(Number(f.monto)) : "Solo planta"
+                          <>
+                            {Number(f.monto) > 0 ? pesos(Number(f.monto)) : "Solo planta"}
+                            {f.montoCalculado && <small className="li-concuerda">Concuerda con las RO y el dictamen</small>}
+                          </>
                         ) : (
                           <input
                             type="number"
@@ -403,8 +433,9 @@ export default function Listados() {
             </p>
           )}
           <p className="li-nota">
-            Prototipo: el techo y el listado aprobado se guardan en este navegador mientras el backend no tenga
-            los modelos de presupuesto y listados.
+            Los predios de dependencias públicas van al final: si no alcanza el presupuesto quedan en lista de espera
+            (RO 8.1.2 m de Restauración y 8.1.1.1 de Manejo Forestal). El monto lo fijan las Reglas de Operación cuando
+            el programa tiene cálculo (Plantaciones, Manejo Forestal y Restauración): el Comité no puede aprobar otro.
           </p>
         </>
       )}

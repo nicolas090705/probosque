@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  compromisosDe, etapaDeCierre, padronCsv, resultadoDe, validarCertificado, validarVerificacion,
+  calculoRhf, compromisosDe, etapaDeCierre, padronCsv, resultadoDe, resultadoTextoRhf, validarCertificado, validarVerificacion,
 } from "./cierre";
 
 const HOY = "2026-12-07";
@@ -27,6 +27,47 @@ describe("HU-5.2-01 · verificación técnica final", () => {
     expect(validarVerificacion({ ...base, compromisos: [{ texto: "a", cumplido: false }] }, { hoy: HOY }).observaciones).toBeTruthy();
     expect(validarVerificacion({ ...base, firmante: " " }, { hoy: HOY }).firmante).toBeTruthy();
     expect(validarVerificacion({ ...base, acta: { name: "foto.jpg" } }, { hoy: HOY }).acta).toMatch(/PDF/);
+  });
+});
+
+describe("HU-5.2-01 · Restauración: superficie trabajada y ajuste (RO RHF 7.2 y 10.1 u)", () => {
+  // $20,000 en 6 ha; la primera ministración (70%) fue de $14,000
+  const guia = { superficieAsignada: 6, montoAprobado: 20000, primeraMinistracion: 14000 };
+  const todos = [{ texto: "a", cumplido: true }, { texto: "b", cumplido: true }];
+
+  it("con 100% se paga completa la segunda", () => {
+    const c = calculoRhf({ superficieTrabajada: "6", compromisos: todos }, guia);
+    expect(c).toMatchObject({ porcentaje: 100, montoFinal: 20000, segunda: 6000, resultado: "CUMPLE" });
+    expect(resultadoTextoRhf(c)).toBe("Cumple sus compromisos");
+  });
+
+  it("con 70% o más se paga la parte proporcional", () => {
+    const c = calculoRhf({ superficieTrabajada: "5.1", compromisos: todos }, guia);
+    expect(c).toMatchObject({ porcentaje: 85, montoFinal: 17000, segunda: 3000, resultado: "CUMPLE" });
+    expect(resultadoTextoRhf(c)).toBe("Cumple con ajuste (85% de la superficie)");
+    // Con 70% exacto el apoyo termina con la primera ministración
+    expect(calculoRhf({ superficieTrabajada: "4.2", compromisos: todos }, guia)).toMatchObject({ montoFinal: 14000, segunda: 0 });
+  });
+
+  it("con menos de 70% o un compromiso sin cumplir no hay ajuste: no cumple", () => {
+    const poca = calculoRhf({ superficieTrabajada: "4", compromisos: todos }, guia);
+    expect(poca).toMatchObject({ porcentaje: 66.67, alcanza: false, montoFinal: null, segunda: 0, resultado: "NO_CUMPLE" });
+    expect(resultadoTextoRhf(poca)).toBe("No cumple (66.67% de la superficie): procede reintegro");
+    const falta = calculoRhf({ superficieTrabajada: "6", compromisos: [{ texto: "a", cumplido: false }] }, guia);
+    expect(falta.resultado).toBe("NO_CUMPLE");
+    expect(calculoRhf({ superficieTrabajada: "6", compromisos: [{ texto: "a", cumplido: null }] }, guia).resultado).toBe("");
+  });
+
+  it("pide la superficie trabajada sin pasar de la asignada", () => {
+    expect(calculoRhf({ superficieTrabajada: "", compromisos: todos }, guia)).toBeNull();
+    expect(calculoRhf({ superficieTrabajada: "6.5", compromisos: todos }, guia)).toBeNull();
+    const base = { fecha: "2026-12-01", compromisos: todos, firmante: "Ana", cargo: "Jefa" };
+    const contexto = { hoy: HOY, superficieAsignada: 6 };
+    expect(validarVerificacion({ ...base, superficieTrabajada: "" }, contexto).superficieTrabajada).toBeTruthy();
+    expect(validarVerificacion({ ...base, superficieTrabajada: "6.5" }, contexto).superficieTrabajada).toMatch(/asignada/);
+    expect(validarVerificacion({ ...base, superficieTrabajada: "5.1", resultado: "CUMPLE" }, contexto)).toEqual({});
+    // Con poca superficie el resultado es "no cumple" aunque los compromisos estén cumplidos: pide observaciones
+    expect(validarVerificacion({ ...base, superficieTrabajada: "4", resultado: "NO_CUMPLE" }, contexto).observaciones).toBeTruthy();
   });
 });
 

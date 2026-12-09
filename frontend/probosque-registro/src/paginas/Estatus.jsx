@@ -4,6 +4,8 @@ import { ESTADOS, ESTADO_CORTO, ETIQUETA_ESTADO, TONO_ESTADO, nombrePrograma } f
 import { campoVisible, camposDeConvocatoria, etiquetaCompleta, formatearRespuesta } from "../datos/camposFormulario";
 import ZonaArchivo from "../componentes/ZonaArchivo";
 import DatosBancarios from "../componentes/DatosBancarios";
+import FirmaContrato from "../componentes/FirmaContrato";
+import PtrfiActualizado from "../componentes/PtrfiActualizado";
 import ReportesCumplimiento from "../componentes/ReportesCumplimiento";
 import RequerimientoReintegro from "../componentes/RequerimientoReintegro";
 import { estaFormalizada } from "../utilidades/seguimiento";
@@ -219,7 +221,7 @@ export function DetalleSolicitud({ solicitud, onReenviar }) {
 // Pestañas de la solicitud abierta. La elegida va en la dirección (?pestana=), así sobrevive a recargar la página.
 const PESTANAS = [
   { id: "estado", texto: "Estado de solicitud" },
-  { id: "bancarios", texto: "Datos bancarios" },
+  { id: "bancarios", texto: "Contrato y datos bancarios" },
   { id: "reportes", texto: "Reportes de cumplimiento" },
 ];
 
@@ -339,6 +341,10 @@ export default function Estatus() {
               <>
                 {/* HU-4.2-02: si la Unidad Jurídica le requirió un reintegro, aquí ve el importe y la cuenta de PROBOSQUE */}
                 {formalizada && esSuCuenta && <RequerimientoReintegro />}
+                {/* RO RHF 8.1.1.2: Restauración Forestal Integral con superficie ajustada → PTRFI actualizado */}
+                {esBeneficiaria && !formalizada && esSuCuenta && solicitud.ptrfiActualizado && (
+                  <PtrfiActualizado solicitud={solicitud} />
+                )}
                 <DetalleSolicitud
                   solicitud={solicitud}
                   onReenviar={(id, archivos) => reenviarDocumentacion(id, archivos, usuario.correo)}
@@ -355,9 +361,13 @@ export default function Estatus() {
               ) : !esSuCuenta ? (
                 <Pendiente>Los datos bancarios de {solicitud.folio} se capturan con la cuenta de esa solicitud.</Pendiente>
               ) : (
-                <DatosBancarios
-                  mancomunada={solicitud.programa === "manejo-forestal" && solicitud.tipoPersona === "Núcleo Agrario"}
-                />
+                <>
+                  {/* Plantaciones: la persona firma su contrato con un botón (queda la huella del documento) */}
+                  {solicitud.programa === "plantaciones" && <FirmaContrato solicitud={solicitud} />}
+                  <DatosBancarios
+                    mancomunada={solicitud.programa === "manejo-forestal" && solicitud.tipoPersona === "Núcleo Agrario"}
+                  />
+                </>
               ))}
 
             {/* HU-3.1-01: con el contrato formalizado empieza la entrega de reportes de cumplimiento */}

@@ -5,6 +5,7 @@ import { useAlmacen } from "../estado/Almacen";
 import { beneficiariosDe } from "../utilidades/contratos";
 import { CAUSAS_REINTEGRO, porSolicitud, totalPagado, validarReintegro } from "../utilidades/finanzas";
 import { fechaLarga, pesos } from "../utilidades/reglas";
+import SeguimientoReintegros from "./SeguimientoReintegros";
 import "./Listados.css";
 import "./Contratos.css";
 import "./Formalizacion.css";
@@ -134,6 +135,14 @@ export default function Reintegros() {
           </div>
         </>
       )}
+
+      <SeguimientoReintegros
+        reintegros={reintegros}
+        onCambio={(nuevo, texto) => {
+          setReintegros((antes) => antes.map((r) => (r.id === nuevo.id ? nuevo : r)));
+          setAviso(texto);
+        }}
+      />
     </div>
   );
 }

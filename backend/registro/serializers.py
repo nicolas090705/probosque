@@ -80,10 +80,17 @@ class SolicitudSerializer(ReglasDelModeloMixin, serializers.ModelSerializer):
     fecha_limite_firma = serializers.DateField(read_only=True)  # 10 días hábiles tras la aprobación del Comité
     # Monto del apoyo calculado con las RO (por ahora solo Manejo Forestal Sustentable). No se captura.
     apoyo = serializers.JSONField(read_only=True)
+    # Plantaciones: piezas de planta que corresponden según la tabla del 7.2 de sus RO (tope de los vales)
+    planta = serializers.JSONField(read_only=True)
     # Dictámenes ya emitidos (técnico y jurídico), para saber cuál falta y mostrar el puntaje técnico
     dictamenes = serializers.SerializerMethodField()
+    # Hectáreas que mide el polígono que subió el solicitante. Sirve para compararlas con las declaradas
+    # (ventanilla y visita de campo): el polígono oficial lo levanta la Delegación en campo (RO RHF 10.1 c y f).
+    superficie_poligono = serializers.SerializerMethodField()
     # HU-2.5-01: puntaje que ordena el listado (RO 8.1.2) y de dónde sale
     prioridad = serializers.SerializerMethodField()
+    # RO RHF 8.1.1.2: PTRFI actualizado que debe entregar la persona beneficiaria (null si no aplica)
+    ptrfi_actualizado = serializers.SerializerMethodField()
 
     class Meta:
         model = Solicitud
@@ -91,13 +98,20 @@ class SolicitudSerializer(ReglasDelModeloMixin, serializers.ModelSerializer):
             'id', 'folio', 'convocatoria', 'programa',
             'tipo_persona', 'nombres', 'primer_apellido', 'segundo_apellido',
             'telefono', 'correo', 'delegacion', 'municipio', 'poligono', 'ubicacion',
-            'datos_programa', 'estado', 'fecha_registro', 'limite_subsanacion',
+            'datos_programa', 'origen', 'estado', 'fecha_registro', 'limite_subsanacion',
             'limite_aviso_faltantes', 'fecha_limite_dictamen', 'fecha_limite_firma', 'historial', 'documentos', 'apoyo',
             'folio_proyecto', 'monto_aprobado', 'fecha_aprobacion_comite', 'dictamenes', 'prioridad',
+            'superficie_poligono', 'ptrfi_actualizado', 'planta',
         ]
         # El estado solo cambia con las acciones (aceptar, rechazar, dictaminar...), nunca editándolo directo.
         # El polígono se llena al subir el archivo SIG.
         read_only_fields = ['estado', 'limite_subsanacion', 'poligono']
+
+    def get_superficie_poligono(self, solicitud) -> float | None:
+        if not solicitud.poligono:
+            return None
+        # Las coordenadas GPS están en grados: se pasan a la proyección oficial de México en metros (EPSG 6372)
+        return round(solicitud.poligono.transform(6372, clone=True).area / 10_000, 2)
 
     def get_dictamenes(self, solicitud) -> list:
         """[{tipo, resultado, puntaje, fecha, area_trazada, area_trazada_ha}] · related_name='dictamenes'.
@@ -106,10 +120,16 @@ class SolicitudSerializer(ReglasDelModeloMixin, serializers.ModelSerializer):
         return [
             {'tipo': d.tipo, 'resultado': d.resultado, 'fecha': d.fecha,
              'puntaje': float(d.puntaje) if d.puntaje is not None else None,
+             'desglose': d.desglose(),  # puntos por criterio: el Comité ve cómo se suma el puntaje
              'area_trazada': json.loads(d.area_trazada.geojson) if d.area_trazada else None,
              'area_trazada_ha': float(hectareas(d.area_trazada)) if d.area_trazada else None}
             for d in solicitud.dictamenes.all()
         ]
+
+    def get_ptrfi_actualizado(self, solicitud) -> dict | None:
+        """{solicitadas, asignadas, fecha_limite, entregado} o None (ver aprobacion.models.ptrfi_actualizado)."""
+        from aprobacion.models import ptrfi_actualizado  # aquí adentro: aprobacion importa registro
+        return ptrfi_actualizado(solicitud)
 
     def get_prioridad(self, solicitud) -> dict:
         """{regla, puntaje}: regla DICTAMEN_TECNICO (MFS), CRITERIOS o FECHA (ver aprobacion/priorizacion.py).

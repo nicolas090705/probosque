@@ -6,6 +6,7 @@ import { useAlmacen } from "../estado/Almacen";
 import { beneficiariosDe } from "../utilidades/contratos";
 import { valePlantaDe } from "../utilidades/documentos";
 import { descargarPdf } from "../utilidades/pdf";
+import { densidad, plantaDisponible } from "../utilidades/plantaciones";
 import { fechaLarga, hoyISO } from "../utilidades/reglas";
 import {
   ETIQUETA_VALE, PLAZO_RECOLECCION, TONO_VALE, conceptoDePlanta, estaFormalizada, validarEntrega, validarVale,
@@ -180,10 +181,15 @@ function EmitirVale({ fila, onCancelar, onEmitido }) {
   const [errores, setErrores] = useState({});
   const [error, setError] = useState("");
   const [guardando, setGuardando] = useState(false);
+  // Plantaciones: tope de planta según la tabla "Apoyos por hectárea" (RO PS 7.2); null en Restauración
+  const planta = plantaDisponible(fila.solicitud, fila.vales);
 
   const emitir = async (e) => {
     e.preventDefault();
     const nuevos = validarVale(datos);
+    if (planta && !nuevos.cantidad && Number(datos.cantidad) > planta.disponibles) {
+      nuevos.cantidad = `Este vale puede amparar hasta ${planta.disponibles.toLocaleString("es-MX")} plantas (RO 7.2).`;
+    }
     setErrores(nuevos);
     if (Object.keys(nuevos).length) return;
     setGuardando(true);
@@ -209,6 +215,14 @@ function EmitirVale({ fila, onCancelar, onEmitido }) {
       <p className="fo-nota">
         La persona beneficiaria tendrá {PLAZO_RECOLECCION[fila.programa]} para recoger la planta a partir de hoy.
       </p>
+      {planta && (
+        <p className="fo-nota">
+          Planta que corresponde según las Reglas de Operación (7.2):{" "}
+          {planta.detalle.map((d) => `${d.tipo} ${d.hectareas} ha (${densidad(d.por_ha)})`).join("; ")}. Máximo{" "}
+          <strong>{planta.maximo.toLocaleString("es-MX")}</strong> plantas; otros vales ya amparan{" "}
+          {planta.amparadas.toLocaleString("es-MX")} y quedan <strong>{planta.disponibles.toLocaleString("es-MX")}</strong>.
+        </p>
+      )}
       <form onSubmit={emitir} noValidate>
         <div className="fo-campos">
           <div className="app-campo">
@@ -218,7 +232,7 @@ function EmitirVale({ fila, onCancelar, onEmitido }) {
           </div>
           <div className="app-campo">
             <label htmlFor="ep-cantidad">Cantidad de plantas</label>
-            <input type="number" min="1" step="1" {...campo("cantidad")} />
+            <input type="number" min="1" step="1" max={planta?.disponibles} {...campo("cantidad")} />
             {errores.cantidad && <small className="fo-error">{errores.cantidad}</small>}
           </div>
           <div className="app-campo fo-ancho">

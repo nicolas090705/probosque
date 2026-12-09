@@ -110,3 +110,26 @@ export function filtrarResultados(filas, { resultado = "", programa = "", texto 
         [f.folio, f.folioProyecto, f.nombre].some((valor) => String(valor ?? "").toLowerCase().includes(buscado)))
   );
 }
+
+// HU-1.3-01 y HU-2.1-01 · ¿El polígono que subió el solicitante alcanza para las hectáreas que declaró?
+// Un polígono MÁS GRANDE es normal (puede ser todo el predio y solo se pide una parte). El problema es uno
+// MÁS CHICO: no se pueden restaurar 110 ha en un polígono de 4 ha. El polígono oficial lo levanta la Delegación
+// en campo (RO RHF 10.1 c y f), así que esto solo AVISA: a la ventanilla para pedir que se corrija (subsanación,
+// RO 8.1.1.2) y a la Delegación para levantar en campo el predio completo. Tolerancia: 20 % (por definir).
+export const TOLERANCIA_SUPERFICIE = 20;
+
+export function diferenciaSuperficie(solicitud) {
+  const declaradas = superficieSolicitada(solicitud);
+  const poligono = Number(solicitud?.superficiePoligono);
+  if (!declaradas || !(poligono > 0)) return null;
+  const porcentaje = Math.round((Math.abs(poligono - declaradas) / declaradas) * 100);
+  const fuera = poligono < declaradas && porcentaje > TOLERANCIA_SUPERFICIE; // solo si el polígono se queda corto
+  return {
+    declaradas,
+    poligono,
+    porcentaje,
+    fuera,
+    texto: `El polígono mide ${poligono.toLocaleString("es-MX")} ha y se declararon ${declaradas.toLocaleString("es-MX")} ha` +
+      (fuera ? `: no alcanza para lo que se pide (le falta el ${porcentaje} %).` : "."),
+  };
+}

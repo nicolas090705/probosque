@@ -40,6 +40,7 @@ class InspeccionSerializer(ReglasDelModeloMixin, serializers.ModelSerializer):
         fields = [
             'id', 'solicitud', 'modalidad', 'modalidad_texto', 'obligacion', 'obligacion_texto',
             'fecha', 'resultado', 'observaciones', 'formato', 'registrada_el',
+            'porcentaje_ejecutado', 'planta_distribuida',
         ]
         read_only_fields = ['registrada_el']
 

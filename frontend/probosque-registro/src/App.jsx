@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { HashRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
-import { ESTADOS, ESTADO_CORTO, ETIQUETA_ESTADO, TONO_ESTADO, nombrePrograma, normalizarProgramaId } from "./datos/catalogos";
+import { CONCEPTOS, ESTADOS, ESTADO_CORTO, ETIQUETA_ESTADO, TONO_ESTADO, nombrePrograma, normalizarProgramaId } from "./datos/catalogos";
 import { camposDeConvocatoria, etiquetaCompleta, formatearRespuesta, formularioDePrograma } from "./datos/camposFormulario";
-import { ROLES, descripcionDeUsuario, seccionesDe } from "./datos/usuarios";
+import { ROLES, ROLES_EXPEDIENTE, descripcionDeUsuario, seccionesDe } from "./datos/usuarios";
 import { ProveedorAlmacen, useAlmacen } from "./estado/Almacen";
 import { ProveedorSesion, useSesion } from "./estado/Sesion";
 import EnlaceUbicacion from "./componentes/EnlaceUbicacion";
@@ -30,7 +30,13 @@ import VerificacionFinal from "./paginas/VerificacionFinal";
 import CierreExpedientes from "./paginas/CierreExpedientes";
 import PadronUnico from "./paginas/PadronUnico";
 import Certificados from "./paginas/Certificados";
-import { apoyoDe, estadoConvocatoria, fechaLarga, pesos, solicitudDelMismoPredio } from "./utilidades/reglas";
+import DiagnosticoCampo from "./paginas/DiagnosticoCampo";
+import ListaOficial from "./paginas/ListaOficial";
+import Nomina from "./paginas/Nomina";
+import Expediente from "./paginas/Expediente";
+import Expedientes from "./paginas/Expedientes";
+import { diferenciaSuperficie } from "./utilidades/resultados";
+import { apoyoDe, estadoConvocatoria, fechaLarga, hoyISO, pesos, solicitudDelMismoPredio } from "./utilidades/reglas";
 import DictamenTecnico from "./vistas/DictamenTecnico";
 import EmisionDictamenes from "./vistas/EmisionDictamenes";
 import PublicacionConvocatorias from "./vistas/PublicacionConvocatorias";
@@ -104,11 +110,14 @@ function RutaPublicar() {
   );
 }
 
-function RutaRegistro() {
+// HU-1.2-01 (en línea) y HU-1.2-02 (ventanilla): el mismo formulario; con `ventanilla` lo captura la Delegación
+function RutaRegistro({ ventanilla = false }) {
   const { id } = useParams();
   const { convocatorias, solicitudes, cargando, registrarSolicitud } = useAlmacen();
   const navegar = useNavigate();
-  const [aviso, setAviso] = useState("");
+  const [aviso, setAviso] = useState(
+    ventanilla ? "Captura en ventanilla: llena la solicitud con los datos y documentos que entrega la persona; al terminar imprímele su acuse con el folio." : ""
+  );
   const [enviando, setEnviando] = useState(false);
   const convocatoria = convocatorias.find((c) => c.id === Number(id));
 
@@ -130,13 +139,15 @@ function RutaRegistro() {
         }
         campos={camposDeConvocatoria(convocatoria)}
         conConceptos={normalizarProgramaId(convocatoria.programa) === "plantaciones"}
-        onRegresar={() => navegar("/")}
+        onRegresar={() => navegar(ventanilla ? "/recepcion" : "/")}
         onFinalizar={async (respuestas, archivos) => {
           if (enviando) return; // evita registrar dos veces si se da doble clic
           setEnviando(true);
           setAviso("Enviando solicitud y documentos...");
           try {
-            const solicitud = await registrarSolicitud(convocatoria, respuestas, archivos);
+            const solicitud = await registrarSolicitud(convocatoria, respuestas, archivos, {
+              origen: ventanilla ? "VENTANILLA" : "EN_LINEA",
+            });
             navegar(`/acuse/${solicitud.folio}?nuevo=1`); // el acuse con folio es el comprobante del registro
           } catch (error) {
             setAviso(`No se registró: ${error.message}`);
@@ -177,7 +188,10 @@ const estadoDe = (s) => ({
 });
 
 function RutaRecepcion() {
-  const { solicitudes: todas, convocatorias, aceptarSolicitud, rechazarSolicitud } = useAlmacen();
+  const { solicitudes: todas, convocatorias, aceptarSolicitud, rechazarSolicitud, desecharSolicitud } = useAlmacen();
+  const abiertas = convocatorias.filter((c) => estadoConvocatoria(c) === "abierta");
+  const [convocatoriaVentanilla, setConvocatoriaVentanilla] = useState("");
+  const navegar = useNavigate();
   const { usuario } = useSesion();
   const [aviso, setAviso] = useState("");
   // Cada ventanilla solo ve los expedientes de los municipios que atiende su delegación
@@ -187,6 +201,7 @@ function RutaRecepcion() {
     const convocatoria = convocatorias.find((c) => c.id === s.convocatoriaId);
     const respuestas = respuestasDe(s);
     const apoyo = apoyoDe(s);
+    const diferencia = diferenciaSuperficie(s);
     return {
       id: s.id,
       folio: s.folio,
@@ -195,11 +210,22 @@ function RutaRecepcion() {
       ...estadoDe(s),
       poligono: s.poligono,
       documentos: s.documentos,
+      limiteTexto: s.limiteSubsanacion ? fechaLarga(s.limiteSubsanacion) : "la fecha que se defina",
+      plazoVencido: Boolean(s.limiteSubsanacion) && hoyISO() > s.limiteSubsanacion,
       detalles: [
         ["Acuse de recepción", <Link key="acuse" to={`/acuse/${s.folio}`}>Ver acuse (PDF)</Link>],
         ["Registrada el", fechaLarga(s.registradaEl)],
+        ["Medio de registro", s.origen === "VENTANILLA" ? "Ventanilla de la Delegación" : "En línea"],
         ["Notificar faltantes a más tardar", fechaLarga(s.limiteAvisoFaltantes)], // N5: 10 días naturales
         ["Ubicación del predio", <EnlaceUbicacion key="ubicacion" ubicacion={s.ubicacion} />],
+        ...(diferencia
+          ? [["Polígono contra lo declarado", diferencia.fuera ? (
+              <span key="sup" className="app-texto-alerta">
+                ⚠ {diferencia.texto} Si no corresponde, marca el archivo del polígono como incorrecto para pedir que lo
+                corrija (RO 8.1.1.2: 5 días hábiles).
+              </span>
+            ) : diferencia.texto]]
+          : []),
         ...camposDeConvocatoria(convocatoria)
           .filter((campo) => campo.tipo !== "file") // los archivos van en la lista de documentos
           .map((campo) => [
@@ -227,6 +253,31 @@ function RutaRecepcion() {
   return (
     <>
       {aviso && <p className="app-aviso app-aviso--suelto" role="status">{aviso}</p>}
+      {/* HU-1.2-02: quien llega en persona entrega sus papeles y la ventanilla captura la solicitud por él */}
+      {abiertas.length > 0 && (
+        <form
+          className="app-ventanilla"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (convocatoriaVentanilla) navegar(`/recepcion/registrar/${convocatoriaVentanilla}`);
+          }}
+        >
+          <label htmlFor="ventanilla-convocatoria"><strong>Registrar en ventanilla</strong></label>
+          <select
+            id="ventanilla-convocatoria"
+            value={convocatoriaVentanilla}
+            onChange={(e) => setConvocatoriaVentanilla(e.target.value)}
+          >
+            <option value="">Elige la convocatoria…</option>
+            {abiertas.map((c) => (
+              <option key={c.id} value={c.id}>
+                {nombrePrograma(c.programa)} · cierra el {fechaLarga(c.fechaClausura)}
+              </option>
+            ))}
+          </select>
+          <button type="submit" className="ps-boton" disabled={!convocatoriaVentanilla}>Capturar solicitud</button>
+        </form>
+      )}
       <RecepcionSolicitudes
         delegacion={usuario.delegacion}
         solicitudes={pendientes}
@@ -252,6 +303,14 @@ function RutaRecepcion() {
             setAviso(`No se guardó: ${error.message}`);
           }
         }}
+        onDesechar={async (id) => {
+          try {
+            await desecharSolicitud(id);
+            setAviso(`${folioDe(id)}: solicitud desechada por no subsanar en el plazo. Pasó al listado de no factibles.`);
+          } catch (error) {
+            setAviso(`No se guardó: ${error.message}`);
+          }
+        }}
       />
     </>
   );
@@ -259,8 +318,18 @@ function RutaRecepcion() {
 
 // Dictamen de un tipo ya emitido ("TECNICO" o "JURIDICO"), o undefined
 const dictamenDe = (s, tipo) => s.dictamenes?.find((d) => d.tipo === tipo);
-// HU-2.3-01: por ahora solo Manejo Forestal Sustentable tiene dictamen técnico (RO MFS 8.1.1.3)
-const PROGRAMAS_CON_DICTAMEN_TECNICO = ["manejo-forestal"];
+// HU-2.3-01: Manejo Forestal Sustentable (RO MFS 8.1.1.3), Restauración Hidrológico-Forestal (RO RHF 8.1.1.1)
+// y Plantaciones Sustentables (RO PS 10.1 f) llevan dictamen técnico además del jurídico
+const PROGRAMAS_CON_DICTAMEN_TECNICO = ["manejo-forestal", "restauracion", "plantaciones"];
+// Nombres de los tipos de plantación del FO-PB-501A (concepto I de Plantaciones)
+const TIPO_PLANTACION = {
+  plantacionMaderable: "maderable", plantacionNavidena: "navideña", plantacionAgave: "agave",
+  plantacionCelulosico: "celulósico", plantacionDendroenergeticos: "dendroenergéticos", plantacionFollaje: "follaje",
+  plantacionBiocombustible: "biocombustible", plantacionOtros: "otros", sistemasAgroforestales: "sistemas agroforestales",
+};
+// HU-2.2-02: programas cuyo dictamen técnico parte de la visita de campo de la Delegación (Diagnóstico Técnico)
+const PROGRAMAS_CON_VISITA = ["restauracion", "plantaciones"];
+const conVisita = (s) => PROGRAMAS_CON_VISITA.includes(s?.programa);
 const llevaTecnico = (s) => PROGRAMAS_CON_DICTAMEN_TECNICO.includes(s.programa);
 // En dictamen y sin el dictamen de ese tipo: está en la bandeja de esa área
 const pendienteDe = (s, tipo) => s.estado === ESTADOS.EN_DICTAMEN && !dictamenDe(s, tipo);
@@ -273,8 +342,45 @@ function RutaDictamenTecnico() {
   const [aviso, setAviso] = useState("");
   const mfs = solicitudes.filter(llevaTecnico);
 
+  // Lo que pidió cada programa, en palabras del formulario
+  const pidioDe = (s) => {
+    const r = s.respuestas;
+    if (s.programa === "plantaciones") {
+      // "plantacionMaderable" → "maderable 2 ha"
+      const tipos = Object.entries(r)
+        .filter(([campo, valor]) => /^(plantacion[A-Z]|sistemasAgroforestales)/.test(campo) && Number(valor) > 0)
+        .map(([campo, valor]) => `${TIPO_PLANTACION[campo] ?? campo} ${valor} ha`);
+      return [
+        ["Concepto de apoyo", CONCEPTOS.find((c) => c.id === r.concepto)?.nombre ?? "—"],
+        ["Superficie que solicitó", Number(r.superficie) > 0 ? `${r.superficie} ha` : "—"],
+        ["Tipos de plantación", tipos.join(", ") || "—"],
+        ["Grupos prioritarios", lista(r.gruposPrioritarios) || "—"],
+        ["Otro apoyo con el mismo propósito", r.beneficiadoOtroPrograma === "Sí" ? `Sí: ${r.otroProgramaMismoProposito ?? ""}` : r.beneficiadoOtroPrograma ?? "—"],
+      ];
+    }
+    if (s.programa === "restauracion") {
+      const ha = (v) => (Number(v) > 0 ? `${v} ha` : null);
+      return [
+        ["Superficie que declaró", ha(r.superficieTotal) ?? "—"],
+        ["Restauración integral", ha(r.restauracionIntegral) ? `${r.restauracionIntegral} ha · ${r.modalidadRestauracion ?? "sin modalidad"}` : "—"],
+        ["Bosques de agua", ha(r.bosquesAgua) ?? "—"],
+        ["Preservación", [r.preservacionReforestacion2022, r.preservacionReforestacion2023, r.preservacionReforestacion2024]
+          .map((v, i) => (Number(v) > 0 ? `${v} ha (${2022 + i})` : null)).filter(Boolean).join(", ") || "—"],
+        ["Grupos prioritarios", lista(r.gruposPrioritarios) || "—"],
+        ["Otro apoyo con el mismo propósito", r.beneficiadoOtroPrograma === "Sí" ? `Sí: ${r.otroProgramaMismoProposito ?? ""}` : r.beneficiadoOtroPrograma ?? "—"],
+      ];
+    }
+    return [
+      ["Estudios técnicos forestales", lista(r.estudiosTecnicos) || "Ninguno"],
+      ["Certificaciones FSC", lista(r.certificacionesFsc) || "Ninguna"],
+      ["Superficie que declaró", r.superficiePredio ? `${r.superficiePredio} ha` : "—"],
+      ["Grupos prioritarios", lista(r.gruposPrioritarios) || "—"],
+    ];
+  };
+
   const preparar = (s) => {
     const tecnico = dictamenDe(s, "TECNICO");
+    const esRhf = conVisita(s); // mismas pantallas y PDF para Restauración y Plantaciones
     return {
       id: s.id,
       folio: s.folio,
@@ -286,12 +392,15 @@ function RutaDictamenTecnico() {
       areaTrazadaHa: s.areaTrazadaHa,
       documentos: s.documentos,
       plazo: `Dictaminar a más tardar el ${fechaLarga(s.fechaLimiteDictamen)} (45 días hábiles).`, // N5
-      pidio: [
-        ["Estudios técnicos forestales", lista(s.respuestas.estudiosTecnicos) || "Ninguno"],
-        ["Certificaciones FSC", lista(s.respuestas.certificacionesFsc) || "Ninguna"],
-        ["Superficie que declaró", s.respuestas.superficiePredio ? `${s.respuestas.superficiePredio} ha` : "—"],
-        ["Grupos prioritarios", lista(s.respuestas.gruposPrioritarios) || "—"],
-      ],
+      pidio: pidioDe(s),
+      esRhf,
+      // Documentos en PDF: el Diagnóstico Técnico de campo y el dictamen técnico ya emitido
+      enlaces: esRhf ? (
+        <p className="dt-enlaces">
+          <Link to={`/documento/diagnostico/${s.folio}`}>Diagnóstico Técnico (PDF)</Link>
+          {tecnico && <Link to={`/documento/dictamen-tecnico/${s.folio}`}>Dictamen técnico (PDF)</Link>}
+        </p>
+      ) : null,
       dictamenTecnico: tecnico && { ...tecnico, fechaTexto: fechaLarga(tecnico.fecha) },
       faltaJuridico: s.estado === ESTADOS.EN_DICTAMEN && !dictamenDe(s, "JURIDICO"),
     };
@@ -308,9 +417,10 @@ function RutaDictamenTecnico() {
         onEmitir={async (id, datos) => {
           const dictamen = await dictaminarTecnico(id, datos); // si falla, la vista muestra el error
           const folio = solicitudes.find((s) => s.id === id)?.folio;
+          const rhf = conVisita(solicitudes.find((s) => s.id === id));
           const siguiente = !datos.favorable
             ? "Pasó al listado de no factibles."
-            : dictamen.puntaje !== null ? `Puntaje: ${dictamen.puntaje} de 100.` : "";
+            : dictamen.puntaje !== null ? `${rhf ? "Priorización" : "Puntaje"}: ${dictamen.puntaje}${rhf ? "%" : " de 100"}.` : "";
           setAviso(`${folio}: dictamen técnico ${datos.favorable ? "favorable" : "desfavorable"}. ${siguiente}`);
         }}
       />
@@ -319,7 +429,7 @@ function RutaDictamenTecnico() {
 }
 
 function RutaDictamenes() {
-  const { solicitudes, convocatorias, dictaminar } = useAlmacen();
+  const { solicitudes, convocatorias, dictaminar, evaluacionJuridica } = useAlmacen();
   const [aviso, setAviso] = useState("");
 
   const preparar = (s) => ({
@@ -353,17 +463,18 @@ function RutaDictamenes() {
       <EmisionDictamenes
         solicitudes={enDictamen}
         emitidos={emitidos}
-        onFavorable={async (id, observaciones) => {
+        cargarEvaluacion={evaluacionJuridica}
+        onFavorable={async (id, observaciones, evaluacion) => {
           try {
-            await dictaminar(id, true, observaciones);
+            await dictaminar(id, true, observaciones, evaluacion);
             setAviso(`${folioDe(id)}: dictamen jurídico favorable.`);
           } catch (error) {
             setAviso(`No se guardó: ${error.message}`);
           }
         }}
-        onDesfavorable={async (id, observaciones) => {
+        onDesfavorable={async (id, observaciones, evaluacion) => {
           try {
-            await dictaminar(id, false, observaciones);
+            await dictaminar(id, false, observaciones, evaluacion);
             setAviso(`${folioDe(id)}: dictamen desfavorable. Pasó al listado de no factibles.`);
           } catch (error) {
             setAviso(`No se guardó: ${error.message}`);
@@ -373,6 +484,12 @@ function RutaDictamenes() {
     </>
   );
 }
+
+// Cuántas veces aparece un evento en el historial de la solicitud (lo anota Django con anotar())
+const veces = (s, evento) => (s.historial ?? []).filter((h) => h.evento === evento).length;
+// La nota del Comité lista los montos ("$x, $y"): un "$" por ministración del último esquema asignado
+const totalMinistraciones = (s) =>
+  (s.historial ?? []).findLast((h) => h.evento === "MINISTRACIONES_ASIGNADAS")?.nota.match(/\$/g)?.length ?? 0;
 
 function Navegacion() {
   const { solicitudes } = useAlmacen();
@@ -387,6 +504,26 @@ function Navegacion() {
     "/dictamen-tecnico": solicitudes.filter((s) => llevaTecnico(s) && pendienteDe(s, "TECNICO")).length,
     "/dictamenes": solicitudes.filter((s) => pendienteDe(s, "JURIDICO")).length,
     "/listados": solicitudes.filter((s) => s.estado === ESTADOS.JURIDICO_FAVORABLE).length,
+    // Restauración y Plantaciones de la Delegación que esperan la visita (sin evento de diagnóstico)
+    "/diagnostico": solicitudes.filter(
+      (s) => conVisita(s) && s.delegacion === usuario?.delegacion && s.estado === ESTADOS.EN_DICTAMEN &&
+        !(s.historial ?? []).some((h) => h.evento === "DIAGNOSTICO_REGISTRADO")
+    ).length,
+    // Contrato enviado que todavía no se formaliza (HU-2.8-01)
+    "/formalizacion": solicitudes.filter(
+      (s) => veces(s, "CONTRATO_ENVIADO") > 0 && veces(s, "CONTRATO_FORMALIZADO") === 0
+    ).length,
+    // Ministraciones asignadas, ninguna en trámite y aún faltan por pagar: toca armar la siguiente solicitud de cheque
+    "/solicitudes-cheque": solicitudes.filter(
+      (s) => veces(s, "SOLICITUD_CHEQUE_TURNADA") === veces(s, "PAGO_REGISTRADO") &&
+        veces(s, "PAGO_REGISTRADO") < totalMinistraciones(s)
+    ).length,
+    // Turnadas a Finanzas que aún no se pagan (HU-4.1-03)
+    "/pagos": solicitudes.filter((s) => veces(s, "SOLICITUD_CHEQUE_TURNADA") > veces(s, "PAGO_REGISTRADO")).length,
+    // Pagadas que la delegación todavía no avisa al beneficiario (HU-4.1-04)
+    "/pagos-disponibles": solicitudes.filter(
+      (s) => s.delegacion === usuario?.delegacion && veces(s, "PAGO_REGISTRADO") > veces(s, "PAGO_NOTIFICADO")
+    ).length,
   };
 
   return (
@@ -489,18 +626,23 @@ export default function App() {
               <Route path="/registro/:id" element={<RutaRegistro />} />
               <Route path="/acuse/:folio" element={<Documento tipo="acuse" />} />
               <Route path="/estatus" element={<RutaEstatus />} />
+              <Route path="/lista-oficial" element={<ListaOficial />} />
               {/* Personal de PROBOSQUE */}
               <Route path="/publicar" element={<Protegida roles={[DIRECCION]}><RutaPublicar /></Protegida>} />
               <Route path="/recepcion" element={<Protegida roles={[DELEGACION]}><RutaRecepcion /></Protegida>} />
+              <Route path="/recepcion/registrar/:id" element={<Protegida roles={[DELEGACION]}><RutaRegistro ventanilla /></Protegida>} />
               <Route path="/dictamen-tecnico" element={<Protegida roles={[TECNICO]}><RutaDictamenTecnico /></Protegida>} />
               <Route path="/dictamenes" element={<Protegida roles={[JURIDICO]}><RutaDictamenes /></Protegida>} />
-              <Route path="/dictamen/:folio" element={<Protegida roles={[JURIDICO, COMITE, CAPITAN]}><Documento tipo="dictamen" /></Protegida>} />
+              <Route path="/dictamen/:folio" element={<Protegida roles={ROLES_EXPEDIENTE}><Documento tipo="dictamen" /></Protegida>} />
               <Route path="/listados" element={<Protegida roles={[COMITE, CAPITAN]}><Listados /></Protegida>} />
               <Route path="/resultados" element={<Protegida roles={[COMITE, CAPITAN, JURIDICO]}><Resultados /></Protegida>} />
               <Route path="/contratos" element={<Protegida roles={[JURIDICO]}><Contratos /></Protegida>} />
               <Route path="/adhesion" element={<Protegida roles={[COMITE, CAPITAN]}><ContratosAdhesion /></Protegida>} />
               <Route path="/formalizacion" element={<Protegida roles={[COMITE, CAPITAN]}><Formalizacion /></Protegida>} />
               <Route path="/beneficiarios" element={<Protegida roles={[COMITE, CAPITAN, DIRECCION]}><Beneficiarios /></Protegida>} />
+              {/* Expediente completo por carpetas: lo abren todos los roles que le agregan documentos (ROLES_EXPEDIENTE) */}
+              <Route path="/expedientes" element={<Protegida roles={ROLES_EXPEDIENTE}><Expedientes /></Protegida>} />
+              <Route path="/expediente/:folio" element={<Protegida roles={ROLES_EXPEDIENTE}><Expediente /></Protegida>} />
               {/* Módulo 3 · Seguimiento (el beneficiario envía sus reportes en "Mis solicitudes") */}
               <Route path="/seguimiento" element={<Protegida roles={[TECNICO]}><Seguimiento /></Protegida>} />
               <Route path="/planta" element={<Protegida roles={[VIVERO]}><EntregaPlanta /></Protegida>} />
@@ -508,6 +650,7 @@ export default function App() {
               <Route path="/ministraciones" element={<Protegida roles={[COMITE, CAPITAN]}><Ministraciones /></Protegida>} />
               <Route path="/solicitudes-cheque" element={<Protegida roles={[SERVICIOS]}><SolicitudesCheque /></Protegida>} />
               <Route path="/pagos" element={<Protegida roles={[FINANZAS]}><Pagos /></Protegida>} />
+              <Route path="/nomina" element={<Protegida roles={[FINANZAS]}><Nomina /></Protegida>} />
               <Route path="/pagos-disponibles" element={<Protegida roles={[DELEGACION]}><PagosDisponibles /></Protegida>} />
               <Route path="/reintegros" element={<Protegida roles={[JURIDICO]}><Reintegros /></Protegida>} />
               <Route path="/sanciones" element={<Protegida roles={[COMITE, CAPITAN]}><Sanciones /></Protegida>} />
@@ -516,6 +659,13 @@ export default function App() {
               <Route path="/cierre" element={<Protegida roles={[COMITE, CAPITAN]}><CierreExpedientes /></Protegida>} />
               <Route path="/padron" element={<Protegida roles={[COMITE, CAPITAN]}><PadronUnico /></Protegida>} />
               <Route path="/certificados" element={<Protegida roles={[COMITE, CAPITAN]}><Certificados /></Protegida>} />
+              {/* Restauración Hidrológico-Forestal · visita de campo de la Delegación Regional (HU-2.2-01) */}
+              <Route path="/diagnostico" element={<Protegida roles={[DELEGACION]}><DiagnosticoCampo /></Protegida>} />
+              {/* Documentos en PDF: diagnostico y dictamen-tecnico */}
+              <Route
+                path="/documento/:tipo/:folio"
+                element={<Protegida roles={ROLES_EXPEDIENTE}><Documento /></Protegida>}
+              />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </main>

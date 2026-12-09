@@ -15,9 +15,10 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from django.conf import settings
-from django.conf.urls.static import static
 from django.contrib import admin
-from django.urls import include, path
+from django.urls import include, path, re_path
+from django.views.decorators.clickjacking import xframe_options_exempt
+from django.views.static import serve
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 urlpatterns = [
@@ -37,6 +38,11 @@ urlpatterns = [
     path('api/', include('cierre.urls')),
 ]
 
-# Solo en desarrollo: Django sirve los archivos subidos (carpeta media/)
+# Solo en desarrollo: Django sirve los archivos subidos (carpeta media/).
+# xframe_options_exempt: por omisión Django manda "X-Frame-Options: DENY" y el navegador no deja mostrar
+# el PDF dentro de la página de React (la vista previa de Recepción y Dictámenes salía en blanco).
 if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+    urlpatterns += [
+        re_path(rf'^{settings.MEDIA_URL.lstrip("/")}(?P<path>.*)$', xframe_options_exempt(serve),
+                {'document_root': settings.MEDIA_ROOT}),
+    ]
