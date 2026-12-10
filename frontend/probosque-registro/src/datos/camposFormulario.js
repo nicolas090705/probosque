@@ -5,6 +5,7 @@ import { MUNICIPIOS, delegacionDeMunicipio } from "./municipios";
 // El orden y los textos siguen los formatos oficiales que están en docs/analisis:
 //   FO-PB-501A Solicitud Única: PSAHEM, Restauración (REEF), Plantaciones y Capturando Carbono
 //   FO-PB-501B Solicitud Única: Manejo Forestal Sustentable
+//   Solicitud Única PEG: Programa Estatal de Guardabosques
 //
 // Cada campo es un objeto { id, etiqueta, tipo, obligatorio, seccion, subseccion, ancho, ... }.
 // Dos propiedades hacen el "si aplica" de los formatos:
@@ -678,6 +679,253 @@ const camposManejoForestal = [
   declaratoria,
 ];
 
+// ---------- Solicitud Única · Programa Estatal de Guardabosques (PEG) ----------
+
+const SUB_PEG = "Programa Estatal de Guardabosques";
+const SUB_PEG_NUCLEO = "Núcleo Agrario, Comunidad o Pueblo Originario";
+const SUB_DOC_GUARDABOSQUE = "Documentación de la persona propuesta como Guardabosque";
+const SUB_DOC_NUCLEO = "Documentación del Núcleo Agrario, Comunidad o Pueblo Originario";
+
+const GRUPOS_PEG = [
+  "Mujeres o grupo de mujeres",
+  "Pueblos indígenas",
+  "Comunidad afromexicana",
+  "Jóvenes o grupo de jóvenes",
+  "Ninguno",
+];
+
+const TEXTO_DECLARATORIA_PEG =
+  "Bajo protesta de decir verdad, manifiesto que el predio descrito en esta solicitud no presenta " +
+  "problemas de litigio de cualquier índole, ni gravamen; asimismo manifiesto que la documentación " +
+  "que se presenta no es apócrifa o falsa, ni se cuenta con problemas de representación, ni conflictos sociales.";
+
+const camposGuardabosques = [
+  // I. Persona propuesta como Guardabosque (conserva los ids que Django guarda en Solicitud)
+  ...filaNombre("", "Persona propuesta como Guardabosque", true),
+  texto("tipoIdentificacion", "Identificación oficial (ej. INE, pasaporte)", true, {
+    seccion: SECCION_PERSONA,
+  }),
+  texto("numeroIdentificacion", "Número de la identificación", true, {
+    seccion: SECCION_PERSONA,
+  }),
+  texto("curpGuardabosque", "CURP", true, {
+    seccion: SECCION_PERSONA,
+  }),
+  texto("nacionalidad", "Nacionalidad", true, {
+    seccion: SECCION_PERSONA,
+    nota: "Debe ser de nacionalidad mexicana (RO PEG 8.1.1.1).",
+  }),
+  opcionUnica("sexo", "Sexo", ["Hombre", "Mujer"], true, {
+    seccion: SECCION_PERSONA,
+    ancho: "tercio",
+  }),
+  numero("edad", "Edad", true, {
+    seccion: SECCION_PERSONA,
+    ancho: "tercio",
+    validar: (r) => {
+      if (r.edad === undefined || r.edad === "") return "";
+      const edad = Number(r.edad);
+      if (!Number.isInteger(edad) || edad < 18) return "La persona propuesta debe ser mayor de edad (18 años o más).";
+      return "";
+    },
+  }),
+  opcionUnica("sabeLeerEscribir", "¿Sabe leer y escribir?", ["Sí", "No"], true, {
+    seccion: SECCION_PERSONA,
+    ancho: "tercio",
+  }),
+  grupoCasillas(
+    "gruposPrioritarios",
+    "¿La persona solicitante forma parte de uno de estos grupos? De ser así, indica cuál:",
+    GRUPOS_PEG,
+    { seccion: SECCION_PERSONA, obligatorio: false, exclusiva: "Ninguno", ancho: "completo" }
+  ),
+  texto("telefono", "Teléfono", true, {
+    tipo: "tel",
+    seccion: SECCION_PERSONA,
+    subseccion: "Datos de contacto",
+  }),
+  texto("correo", "Correo electrónico para recibir notificaciones", true, {
+    tipo: "email",
+    seccion: SECCION_PERSONA,
+    subseccion: "Datos de contacto",
+  }),
+  texto("direccion", "Domicilio", true, {
+    seccion: SECCION_PERSONA,
+    subseccion: "Datos de contacto",
+    ancho: "completo",
+  }),
+
+  // II. Datos generales del Núcleo Agrario, Comunidad o Pueblo Originario
+  opcionUnica(
+    "tipoPersona",
+    "Tipo de solicitante",
+    ["Núcleo Agrario", "Comunidad", "Pueblo Originario"],
+    true,
+    { seccion: SECCION_PREDIO, subseccion: SUB_PEG_NUCLEO, ancho: "completo" }
+  ),
+  texto("razonSocial", "Nombre del Núcleo Agrario, Comunidad o Pueblo Originario", true, {
+    seccion: SECCION_PREDIO,
+    subseccion: SUB_PEG_NUCLEO,
+    ancho: "completo",
+  }),
+  texto("Nombre_predio", "Nombre del predio (con base en la documentación legal)", true, {
+    seccion: SECCION_PREDIO,
+    subseccion: SUB_PEG_NUCLEO,
+    ancho: "completo",
+  }),
+  municipioDelPredio(),
+  texto("Localidad_predio", "Población o localidad", true, {
+    seccion: SECCION_PREDIO,
+  }),
+  opcionUnica("pmfVigente", "Predio con PMF vigente", ["Sí", "No", "Certificado"], true, {
+    seccion: SECCION_PREDIO,
+  }),
+  delegacionDelPredio(),
+  texto("vigenciaAsamblea", "Vigencia de la Asamblea solicitante", true, {
+    seccion: SECCION_PREDIO,
+  }),
+  opcionUnica("cuentaApoyoProbosque", "¿Cuenta con apoyo otorgado por PROBOSQUE?", ["Sí", "No"], true, {
+    seccion: SECCION_PREDIO,
+  }),
+  texto("cualApoyoProbosque", "¿Cuál apoyo de PROBOSQUE?", true, {
+    seccion: SECCION_PREDIO,
+    ancho: "completo",
+    visibleSi: (r) => r.cuentaApoyoProbosque === "Sí",
+  }),
+  texto("presidenteNombre", "Nombre del Presidente(a) del Comisariado", true, {
+    seccion: SECCION_PREDIO,
+    subseccion: "Autoridades del Núcleo Agrario, Comunidad o Pueblo Originario",
+    ancho: "tercio",
+  }),
+  texto("secretarioNombre", "Nombre del Secretario(a) del Comisariado", true, {
+    seccion: SECCION_PREDIO,
+    subseccion: "Autoridades del Núcleo Agrario, Comunidad o Pueblo Originario",
+    ancho: "tercio",
+  }),
+  texto("tesoreroNombre", "Nombre del Tesorero(a) del Comisariado", true, {
+    seccion: SECCION_PREDIO,
+    subseccion: "Autoridades del Núcleo Agrario, Comunidad o Pueblo Originario",
+    ancho: "tercio",
+  }),
+
+  // III. Programa a solicitar
+  numero("superficieVigilar", "Superficie forestal a vigilar (ha)", true, {
+    seccion: SECCION_PROGRAMA,
+    subseccion: SUB_PEG,
+    validar: (r) => {
+      if (r.superficieVigilar === undefined || r.superficieVigilar === "") return "";
+      return Number(r.superficieVigilar) > 0 ? "" : "La superficie a vigilar debe ser mayor que cero.";
+    },
+  }),
+
+  // IV. Documentación de la persona propuesta como Guardabosque (1 a 9)
+  documento(
+    "identificacionOficial",
+    "1. Identificación oficial vigente con fotografía (si no trae domicilio, agrega comprobante de domicilio no mayor a tres meses)",
+    true,
+    undefined,
+    { subseccion: SUB_DOC_GUARDABOSQUE, multiple: true }
+  ),
+  documento("curp", "2. Clave Única de Registro de Población (CURP) actualizada", true, undefined, {
+    subseccion: SUB_DOC_GUARDABOSQUE,
+  }),
+  documento("actaNacimiento", "3. Copia del acta de nacimiento certificada", true, undefined, {
+    subseccion: SUB_DOC_GUARDABOSQUE,
+  }),
+  documento(
+    "constanciaNucleoAgrario",
+    "4. Credencial del RAN (representantes), certificado parcelario a nombre de la persona propuesta o constancia de pertenecer al núcleo agrario, comunidad o pueblo originario",
+    true,
+    undefined,
+    { subseccion: SUB_DOC_GUARDABOSQUE }
+  ),
+  documento(
+    "noAntecedentesPenales",
+    "5. Informe de no antecedentes penales expedido por la FGJEM (vigencia no mayor a 90 días naturales)",
+    true,
+    undefined,
+    { subseccion: SUB_DOC_GUARDABOSQUE }
+  ),
+  documento(
+    "certificadoMedico",
+    "6. Certificado médico (vigencia no mayor a 90 días naturales)",
+    true,
+    undefined,
+    { subseccion: SUB_DOC_GUARDABOSQUE }
+  ),
+  documento(
+    "comprobanteDomicilio",
+    "7. Comprobante de domicilio (vigencia no mayor a 90 días naturales)",
+    true,
+    undefined,
+    { subseccion: SUB_DOC_GUARDABOSQUE }
+  ),
+  documento(
+    "contratoAdhesionGuardabosque",
+    "8. Contrato de Adhesión para realizar la función de Guardabosque",
+    true,
+    undefined,
+    { subseccion: SUB_DOC_GUARDABOSQUE }
+  ),
+  documento(
+    "fotografiaInfantil",
+    "9. Fotografía tamaño infantil reciente (digital en formato JPG, tamaño 160x200 píxeles)",
+    true,
+    undefined,
+    { subseccion: SUB_DOC_GUARDABOSQUE, accept: ".jpg,.jpeg" }
+  ),
+
+  // IV. Documentación del Núcleo Agrario, Comunidad o Pueblo Originario (10 a 15)
+  documento(
+    "acreditaPropiedad",
+    "10. Documento con el que acredita la legal propiedad o posesión del terreno (carpeta básica, ADDATE o ADDATBC)",
+    true,
+    undefined,
+    { subseccion: SUB_DOC_NUCLEO }
+  ),
+  documento(
+    "actaRepresentantes",
+    "11. Acta de asamblea de elección de órganos de representación inscrita ante el RAN",
+    true,
+    undefined,
+    { subseccion: SUB_DOC_NUCLEO }
+  ),
+  documento(
+    "actaDesignacionGuardabosque",
+    "12. Acta de asamblea en la que se designe a la persona propuesta para fungir como Guardabosque",
+    true,
+    undefined,
+    { subseccion: SUB_DOC_NUCLEO }
+  ),
+  documento(
+    "escritoNoConflictos",
+    "13. Escrito libre bajo protesta de decir verdad de la no existencia de conflictos internos en el núcleo agrario, comunidad o pueblo originario",
+    true,
+    undefined,
+    { subseccion: SUB_DOC_NUCLEO }
+  ),
+  documento(
+    "cartaNoSanciones",
+    "14. Carta firmada por los integrantes del comisariado donde manifiestan que no cuentan con sanciones administrativas o adeudo con PROBOSQUE",
+    true,
+    undefined,
+    { subseccion: SUB_DOC_NUCLEO }
+  ),
+  documento(
+    "cartaProteccionAfluentes",
+    "15. Carta compromiso de protección de afluentes",
+    true,
+    undefined,
+    { subseccion: SUB_DOC_NUCLEO }
+  ),
+
+  // Declaratoria
+  {
+    ...declaratoria,
+    ayuda: TEXTO_DECLARATORIA_PEG,
+  },
+];
+
 // ---------- Catálogo y utilidades ----------
 
 export const FORMULARIOS_POR_PROGRAMA = {
@@ -700,6 +948,10 @@ export const FORMULARIOS_POR_PROGRAMA = {
   "manejo-forestal": {
     nombre: "FO-PB-501B Solicitud Única - Manejo Forestal Sustentable",
     campos: camposManejoForestal,
+  },
+  guardabosques: {
+    nombre: "Solicitud Única - Programa Estatal de Guardabosques",
+    campos: camposGuardabosques,
   },
 };
 
