@@ -290,6 +290,8 @@ class ValePlanta(models.Model):
         errores = {}
         if not self.cantidad:
             errores['cantidad'] = 'Escribe cuántas plantas ampara el vale.'
+        elif solicitud.convocatoria.programa.clave == 'restauracion':
+            errores.update(self.revisar_planta_rhf())
         if self.carta_compromiso and not es_pdf(self.carta_compromiso):
             errores['carta_compromiso'] = 'La carta compromiso debe ser un PDF.'
         if self.entregado_el:
@@ -303,6 +305,31 @@ class ValePlanta(models.Model):
                 errores['carta_compromiso'] = 'El contrato aún no se formaliza: adjunta la carta compromiso para entregar la planta.'
         if errores:
             raise ValidationError(errores)
+
+    def revisar_planta_rhf(self):
+        """Restauración: RO 7.1 (la Restauración Integral modalidad uno no recibe planta) y RO 10.1 s) (plantas por
+        hectárea según cobertura y clima medidos en el Diagnóstico Técnico). Regresa {campo: error} o {}."""
+        from registro.apoyos import lleva_planta  # import aquí para no cruzar módulos al cargar
+        solicitud = self.solicitud
+        try:
+            hectareas = solicitud.hectareas_rhf()
+        except ValueError:
+            hectareas = {}  # solicitud anterior a la regla de la modalidad: no se puede saber, no se bloquea
+        if hectareas and not lleva_planta(hectareas):
+            return {'cantidad': 'La Restauración Forestal Integral modalidad uno no recibe planta (RO RHF 7.1).'}
+        diagnostico = getattr(solicitud, 'diagnostico', None)
+        plantas = diagnostico.plantas() if diagnostico else None
+        if plantas is None:
+            return {}
+        otras = sum(v.cantidad for v in solicitud.vales_planta.exclude(pk=self.pk) if v.estado == 'ENTREGADO')
+        if otras + self.cantidad > plantas['maximo']:
+            disponibles = max(0, plantas['maximo'] - otras)
+            return {'cantidad': (
+                f'Con {float(plantas["hectareas"]):g} ha y la cobertura medida en campo el máximo es de {plantas["maximo"]:,} '
+                f'plantas ({plantas["por_ha"][1]} por ha, RO 10.1 s). Ya se entregaron {otras:,}: '
+                f'este vale puede amparar hasta {disponibles:,}.'
+            )}
+        return {}
 
     def save(self, *args, **kwargs):
         if not self.numero:

@@ -1,6 +1,7 @@
 import { nombrePrograma } from "../datos/catalogos";
+import { clausulasDe, clausulasDePrograma } from "../datos/clausulasContrato";
 import { campoVisible, formularioDePrograma } from "../datos/camposFormulario";
-import { apoyoDe, fechaLarga } from "./reglas";
+import { apoyoDe, fechaLarga, pesos } from "./reglas";
 
 // Documentos oficiales que genera el sistema: el acuse de recepción, el dictamen jurídico y el contrato.
 // Cada función arma un "modelo" (título, secciones, firmas) con puro texto. Ese mismo modelo
@@ -35,6 +36,15 @@ const fechaHoraLarga = (iso) =>
 export const textoDeFirma = (firma) => (typeof firma === "string" ? firma : firma.texto);
 
 // Quita las filas sin valor para no imprimir renglones vacíos
+// "2026-12-08T10:15:00-06:00" → "8 de diciembre de 2026, 10:15 h" (hora de la Ciudad de México)
+export const fechaHora = (iso) =>
+  iso
+    ? new Date(iso).toLocaleString("es-MX", {
+        timeZone: "America/Mexico_City", day: "numeric", month: "long", year: "numeric",
+        hour: "2-digit", minute: "2-digit", hour12: false,
+      }) + " h"
+    : "";
+
 const filas = (pares) => pares.filter(([, valor]) => valor !== undefined && valor !== null && valor !== "");
 
 const seccionExpediente = (solicitud, convocatoria) => {
@@ -133,7 +143,15 @@ function entregableMfs(conceptos = []) {
 }
 
 // Obligaciones que se transcriben en el contrato. Todas las RO las reúnen en el numeral 8.1.7;
-// aquí van las que aplican a la ejecución del apoyo. MFS lleva además sus entregables propios.
+// aquí van las que aplican a la ejecución del apoyo, y cada programa agrega las suyas (MFS, sus entregables).
+// La persona beneficiaria las firma en papel a través de su Delegación Regional (RO RHF 10.1 k).
+const OBLIGACIONES_PROPIAS = {
+  restauracion: [
+    "Ejecutar las obras de restauración en la superficie contratada y dar aviso de término con el informe final " +
+      "para la verificación en campo (RO RHF 10.1 t).",
+  ],
+};
+
 export function obligacionesDe(programa) {
   const comunes = [
     "Suscribir en tiempo y forma este contrato, en apego a los tiempos establecidos en la Convocatoria.",
@@ -142,7 +160,7 @@ export function obligacionesDe(programa) {
     "Aceptar y otorgar todas las facilidades al personal de PROBOSQUE para las visitas de verificación en campo.",
     "Reintegrar a la cuenta bancaria de PROBOSQUE los recursos recibidos y no aplicados, una vez que se le notifique.",
   ];
-  if (programa !== "manejo-forestal") return comunes;
+  if (programa !== "manejo-forestal") return [...comunes, ...(OBLIGACIONES_PROPIAS[programa] ?? [])];
   return [
     ...comunes,
     "Cuidar el desarrollo del proyecto hasta su finalización y cumplir las condiciones que dieron origen a su elegibilidad.",
@@ -172,7 +190,7 @@ export function contratoDe({ solicitud, convocatoria, resultado, contrato, conVa
     (c) => `Modalidad ${c.numero} · ${c.modalidad}: ${moneda(c.monto)}`
   );
   const ministraciones =
-    calculo && calculo.total === monto
+    calculo && calculo.total === monto && calculo.primera != null
       ? [
           ["Primera ministración", `${moneda(calculo.primera)}, posterior a la firma de este contrato`],
           [
@@ -182,6 +200,16 @@ export function contratoDe({ solicitud, convocatoria, resultado, contrato, conVa
         ]
       : [];
   const segunda = segundaPersonaDe(r);
+  // Restauración: cláusulas con los numerales de sus RO (datos/clausulasContrato.js). Los demás programas
+  // conservan las cláusulas generales de abajo.
+  const reglasRhf = claveProg === "restauracion" ? clausulasDePrograma(claveProg) : null;
+  const clausulasRhf = reglasRhf && clausulasDe(claveProg, {
+    beneficiario,
+    predio: r.Nombre_predio ? `"${r.Nombre_predio}"` : "registrado en el expediente",
+    superficie: contrato.superficie,
+    monto,
+    ejercicio: resultado.ejercicio,
+  });
 
   return {
     archivo: `Contrato_${contrato.numero}.pdf`,
@@ -220,7 +248,7 @@ export function contratoDe({ solicitud, convocatoria, resultado, contrato, conVa
       { titulo: "Fundamento legal", parrafos: [contrato.fundamento] },
       {
         titulo: "Cláusulas",
-        parrafos: [
+        parrafos: clausulasRhf ?? [
           `PRIMERA. Objeto. PROBOSQUE otorga a ${beneficiario} el apoyo del programa ${programa} para el predio ` +
             `${r.Nombre_predio ? `"${r.Nombre_predio}"` : "registrado en el expediente"}, aprobado por el Comité en ` +
             "el listado definitivo, por la superficie y el monto señalados en este contrato.",
@@ -241,11 +269,14 @@ export function contratoDe({ solicitud, convocatoria, resultado, contrato, conVa
     firmas: [
       "Persona beneficiaria",
       ...(segunda ? [`Segunda persona beneficiaria · ${segunda}`] : []),
-      firmaComite
-        ? { texto: "PROBOSQUE · Comité de Admisión y Seguimiento", sello: `Firmado electrónicamente\n${fechaHoraLarga(firmaComite)}` }
-        : "PROBOSQUE · Comité de Admisión y Seguimiento",
+      // Restauración firma en papel con sus propios firmantes (RO RHF); los demás, el Comité al generarlo
+      reglasRhf
+        ? reglasRhf.firmas.at(-1)
+        : firmaComite
+          ? { texto: "PROBOSQUE · Comité de Admisión y Seguimiento", sello: `Firmado electrónicamente\n${fechaHoraLarga(firmaComite)}` }
+          : "PROBOSQUE · Comité de Admisión y Seguimiento",
     ],
-    pie: firmaComite
+    pie: firmaComite && !reglasRhf
       ? "Contrato firmado electrónicamente por el Comité de Admisión y Seguimiento. Adquiere validez con la firma de la persona beneficiaria."
       : "Contrato generado con la plantilla automatizada del sistema. Adquiere validez con las firmas de formalización.",
   };
@@ -299,7 +330,7 @@ export function valePlantaDe({ solicitud, convocatoria, vale, concepto, plazo })
 
 // ---------- Dictamen jurídico (HU-2.4-01) ----------
 
-export function dictamenDe({ solicitud, convocatoria, campos, dictamen }) {
+export function dictamenDe({ solicitud, convocatoria, campos, dictamen, tablas = [] }) {
   const favorable = dictamen.resultado === "FAVORABLE";
   return {
     archivo: `Dictamen_juridico_${solicitud.folio}.pdf`,
@@ -318,6 +349,8 @@ export function dictamenDe({ solicitud, convocatoria, campos, dictamen }) {
       },
       ...seccionExpediente(solicitud, convocatoria),
       { titulo: "Documentación legal revisada", lista: documentosPresentados(solicitud, campos) },
+      // Restauración: requisitos legales contestados uno por uno (RO RHF 8.1.1.2 y 8.1.1.1)
+      ...seccionesDeTablas(tablas, dictamen.evaluacion),
       {
         titulo: "Resultado",
         filas: [
@@ -335,6 +368,254 @@ export function dictamenDe({ solicitud, convocatoria, campos, dictamen }) {
     ],
     firmas: ["Unidad Jurídica, de Igualdad de Género y Erradicación de la Violencia"],
     pie: "Dictamen emitido conforme a las Reglas de Operación y la Convocatoria vigentes del programa.",
+  };
+}
+
+// ---------- Restauración Hidrológico-Forestal ----------
+
+const ha = (valor) =>
+  valor === null || valor === undefined || valor === "" ? "" : `${Number(valor).toLocaleString("es-MX", { maximumFractionDigits: 2 })} ha`;
+const pct = (valor) => (valor === null || valor === undefined || valor === "" ? "" : `${Number(valor)}%`);
+const siNo = (valor) => (valor === true ? "Sí" : valor === false ? "No" : "Sin contestar");
+const ZONA_CLIMATICA = { TEMPLADA: "Templada", CALIDA: "Cálida" };
+
+// Cada tabla de criterios ({ clave, titulo, criterios: [{ numero, texto }] }) como una sección con
+// "inciso) texto: Sí/No". respuestas = { SELECCION: { a: true } }
+export function seccionesDeTablas(tablas, respuestas = {}) {
+  return (tablas ?? []).map((t) => ({
+    titulo: t.titulo,
+    lista: t.criterios.map((c) => `${c.numero}) ${c.texto}: ${siNo(respuestas?.[t.clave]?.[c.numero])}`),
+  }));
+}
+
+// HU-2.2-01 · Diagnóstico Técnico de la visita de campo (RO RHF glosario, 8.1.7 b y 10.1 c y f)
+export function diagnosticoTecnicoDe({ solicitud, convocatoria, diagnostico, guia }) {
+  const factible = diagnostico.resultado === "FACTIBLE";
+  const plantas = diagnostico.plantas;
+  return {
+    archivo: `Diagnostico_tecnico_${solicitud.folio}.pdf`,
+    titulo: "Diagnóstico Técnico",
+    subtitulo: "Visita técnica al predio · Delegación Regional Forestal",
+    folio: solicitud.folio,
+    fecha: fechaLarga(diagnostico.fecha_visita),
+    secciones: [
+      {
+        titulo: "Visita",
+        filas: filas([
+          ["Fecha de la visita", fechaLarga(diagnostico.fecha_visita)],
+          ["Personal técnico", diagnostico.tecnico],
+          ["Registrado en el sistema", fechaLarga(diagnostico.registrado_el)],
+          ["Fotografías de evidencia", `${diagnostico.evidencias?.length ?? 0}`],
+        ]),
+      },
+      ...seccionExpediente(solicitud, convocatoria),
+      {
+        titulo: "Condiciones del predio",
+        filas: filas([
+          ["Zona climática", ZONA_CLIMATICA[diagnostico.zona_climatica]],
+          ["Tipo de vegetación", diagnostico.tipo_vegetacion],
+          ["Cobertura arbórea", pct(diagnostico.cobertura_arborea)],
+          ["Sobrevivencia de la reforestación (Preservación)", pct(diagnostico.sobrevivencia)],
+          ["Superficie de la poligonal levantada en campo", ha(diagnostico.superficie_poligono)],
+        ]),
+      },
+      {
+        titulo: "Superficie verificada por concepto",
+        filas: [
+          ...(diagnostico.superficies ?? []).map((x) => [x.nombre, ha(x.hectareas)]),
+          ["Total verificado", ha(diagnostico.superficie_verificada)],
+        ],
+      },
+      ...(plantas
+        ? [{
+            titulo: "Planta (RO 10.1 s)",
+            filas: [
+              ["Plantas por hectárea", `${plantas.minimo_por_ha} a ${plantas.maximo_por_ha}`],
+              ["Hectáreas que llevan planta", ha(plantas.hectareas)],
+              ["Plantas a entregar", `${Number(plantas.minimo).toLocaleString("es-MX")} a ${Number(plantas.maximo).toLocaleString("es-MX")}`],
+            ],
+          }]
+        : []),
+      ...seccionesDeTablas(guia?.listas, diagnostico.respuestas),
+      {
+        titulo: "Resultado de campo",
+        filas: [
+          ["Resultado", factible ? "FACTIBLE" : "NO FACTIBLE"],
+          ...(diagnostico.coincidencia != null ? [["Coincidencia con lo declarado", `${diagnostico.coincidencia}% del polígono`]] : []),
+          ["Desviaciones", diagnostico.desviaciones || "Ninguna: lo verificado coincide con lo declarado."],
+        ],
+        lista: diagnostico.motivos ?? [],
+        parrafos: [
+          diagnostico.observaciones || "Sin observaciones.",
+          factible
+            ? "El predio cumple los criterios de selección que se verifican en campo. El expediente pasa al Área " +
+              "Técnica para el dictamen técnico con la superficie verificada."
+            : "El predio no cumple los criterios de selección indicados. El Área Técnica lo tomará en cuenta " +
+              "para emitir el dictamen técnico desfavorable.",
+        ],
+      },
+    ],
+    firmas: ["Personal técnico de la Delegación Regional Forestal", "Persona solicitante o representante"],
+    pie: "Diagnóstico elaborado conforme a las Reglas de Operación vigentes de Restauración Hidrológico-Forestal.",
+  };
+}
+
+// HU-2.3-01 · Dictamen técnico de Restauración con las listas de selección y priorización
+export function dictamenTecnicoRhfDe({ solicitud, convocatoria, dictamen, tablas, diagnostico, apoyo }) {
+  const favorable = dictamen.resultado === "FAVORABLE";
+  return {
+    archivo: `Dictamen_tecnico_${solicitud.folio}.pdf`,
+    titulo: "Dictamen técnico",
+    subtitulo: "Área Técnica del Programa · Restauración Hidrológico-Forestal",
+    folio: solicitud.folio,
+    fecha: fechaLarga(dictamen.fecha),
+    secciones: [
+      {
+        titulo: "Expediente",
+        filas: filas([
+          ["Folio del expediente", solicitud.folio],
+          ["Fecha de recepción", fechaLarga(solicitud.registradaEl)],
+          ["Fecha del dictamen", fechaLarga(dictamen.fecha)],
+          ["Diagnóstico Técnico (visita)", diagnostico ? fechaLarga(diagnostico.fecha_visita) : ""],
+          ["Superficie verificada", diagnostico ? ha(diagnostico.superficie_verificada) : ""],
+          ["Sobreposición con otras solicitudes", (dictamen.sobreposiciones ?? []).join(", ") || "Ninguna"],
+          ["Apoyo con la superficie verificada", apoyo ? pesos(apoyo.total) : ""],
+        ]),
+      },
+      ...seccionExpediente(solicitud, convocatoria),
+      ...seccionesDeTablas(tablas, dictamen.evaluacion),
+      {
+        titulo: "Resultado",
+        filas: filas([
+          ["Dictamen", favorable ? "FAVORABLE (procedente)" : "DESFAVORABLE (no procedente)"],
+          ["Criterios de priorización cumplidos", dictamen.puntaje !== null && dictamen.puntaje !== undefined ? `${dictamen.puntaje}%` : ""],
+          ["Opinión técnica", dictamen.observaciones || "Sin observaciones."],
+        ]),
+        parrafos: [
+          favorable
+            ? "El predio cumple todos los criterios de selección (RO 8.1.1.1). El porcentaje de priorización " +
+              "(RO 8.1.2) ordena la solicitud en el listado que revisa el Comité."
+            : "El predio no cumple uno o más criterios de selección obligatorios (RO 8.1.1.1), por lo que la " +
+              "solicitud se integra al listado de no factibles.",
+        ],
+      },
+    ],
+    firmas: ["Área Técnica del Programa"],
+    pie: "Dictamen emitido conforme a las Reglas de Operación vigentes de Restauración Hidrológico-Forestal.",
+  };
+}
+
+// ---------- Pagos (HU-4.1-02 y HU-4.1-03) ----------
+// El sistema arma estos documentos con lo que ya está en el expediente: ya no hay que redactarlos
+// ni escanearlos aparte. Se suben como soporte igual que si fueran un PDF escaneado.
+
+const filasMinistracion = (m, solicitud, convocatoria) =>
+  filas([
+    ["Folio de proyecto", m.folioProyecto],
+    ["Folio de la solicitud", m.folio],
+    ["Programa", nombrePrograma(convocatoria?.programa ?? solicitud?.programa ?? "")],
+    ["Ministración", `${m.numero} · ${m.esquema}`],
+    ["Monto", pesos(m.monto)],
+  ]);
+
+const filasCuenta = (cuenta) =>
+  cuenta
+    ? filas([
+        ["Titular", cuenta.titular],
+        ["Banco", cuenta.banco || "Sin capturar"],
+        ["CLABE", cuenta.clabe],
+      ])
+    : [["Cuenta bancaria", "Sin datos bancarios: pago con cheque"]];
+
+// Solicitud de cheque o de transferencia: la firma el Área Responsable del Programa y la turna a Finanzas (RO RHF 10.1 l y o)
+export function solicitudChequeDe({ ministracion: m, solicitud, convocatoria, cuenta, nombre, hoy }) {
+  return {
+    archivo: `Solicitud_cheque_${m.folioProyecto}_M${m.numero}.pdf`,
+    titulo: "Solicitud de cheque o de transferencia",
+    subtitulo: "Área Responsable del Programa · Dirección de Administración y Finanzas",
+    folio: m.folioProyecto,
+    fecha: fechaLarga(hoy),
+    secciones: [
+      { titulo: "Ministración", filas: filasMinistracion(m, solicitud, convocatoria) },
+      { titulo: "Persona beneficiaria", filas: filas([["Nombre", nombre]]) },
+      { titulo: "Datos para el pago", filas: filasCuenta(cuenta) },
+      {
+        titulo: "Solicitud",
+        parrafos: [
+          `Se solicita a la Dirección de Administración, Finanzas y de Gestión Documental emitir el pago de la ` +
+            `ministración ${m.numero} por ${pesos(m.monto)} a favor de ${nombre}, conforme al contrato formalizado ` +
+            "y a las Reglas de Operación vigentes del programa.",
+        ],
+      },
+    ],
+    firmas: ["Área Responsable del Programa", "Visto bueno de la Instancia Ejecutora"],
+    pie: "Documento generado por el sistema con los datos del expediente.",
+  };
+}
+
+// Recibo de la ministración: lo firma la persona beneficiaria al recibir el apoyo
+export function reciboMinistracionDe({ ministracion: m, solicitud, convocatoria, nombre, hoy }) {
+  return {
+    archivo: `Recibo_${m.folioProyecto}_M${m.numero}.pdf`,
+    titulo: "Recibo de apoyo",
+    subtitulo: "Ministración del apoyo económico del programa",
+    folio: m.folioProyecto,
+    fecha: fechaLarga(hoy),
+    secciones: [
+      { titulo: "Ministración", filas: filasMinistracion(m, solicitud, convocatoria) },
+      {
+        titulo: "Recibí",
+        parrafos: [
+          `Recibí de la Protectora de Bosques del Estado de México la cantidad de ${pesos(m.monto)} ` +
+            `correspondiente a la ministración ${m.numero} del apoyo del programa ` +
+            `${nombrePrograma(convocatoria?.programa ?? "")}, folio ${m.folioProyecto}.`,
+        ],
+      },
+    ],
+    firmas: [nombre || "Persona beneficiaria"],
+    pie: "Recibo generado por el sistema; se firma al recibir el pago.",
+  };
+}
+
+// Formato simple del reporte de cumplimiento (HU-3.1-01): la persona beneficiaria llena unos cuantos campos
+// en la pantalla y el sistema arma el PDF. Ya no necesita descargar, llenar y escanear un formato.
+export function reporteCumplimientoDe({ solicitud, tipo, periodoTexto, actividades, recorridos, superficie, incidencias, hoy }) {
+  const final = tipo === "FINAL";
+  // RO RHF 10.1 t: en Restauración el informe final es el aviso de que se terminaron las actividades
+  const avisoRhf = final && solicitud?.programa === "restauracion";
+  const nombre = [solicitud?.nombres, solicitud?.apellidos, solicitud?.segundoApellido].filter(Boolean).join(" ");
+  return {
+    archivo: `${final ? "Informe_final" : "Reporte"}_${solicitud?.folio ?? "solicitud"}${final ? "" : `_${periodoTexto.replaceAll(" ", "_")}`}.pdf`,
+    titulo: avisoRhf ? "Aviso de término de actividades" : final ? "Informe final de actividades" : "Reporte mensual de actividades",
+    subtitulo: avisoRhf
+      ? "Informe final para la verificación en campo (RO RHF 10.1 t)"
+      : final ? "Cumplimiento de las obligaciones del contrato" : `Periodo: ${periodoTexto}`,
+    folio: solicitud?.folioProyecto || solicitud?.folio,
+    fecha: fechaLarga(hoy),
+    secciones: [
+      {
+        titulo: "Persona beneficiaria",
+        filas: filas([
+          ["Nombre", nombre],
+          ["Folio de la solicitud", solicitud?.folio],
+          ["Folio de proyecto", solicitud?.folioProyecto],
+          ["Municipio", solicitud?.municipio],
+        ]),
+      },
+      {
+        titulo: "Lo que se hizo",
+        filas: filas([
+          ["Recorridos o días de trabajo", recorridos ? String(recorridos) : ""],
+          ["Superficie atendida", superficie ? `${superficie} ha` : ""],
+        ]),
+        parrafos: [actividades],
+      },
+      ...(incidencias?.trim()
+        ? [{ titulo: "Incidencias o problemas encontrados", parrafos: [incidencias] }]
+        : []),
+    ],
+    firmas: [nombre || "Persona beneficiaria"],
+    pie: "Reporte generado por el sistema con lo que capturó la persona beneficiaria. Las fotos van como soportes.",
   };
 }
 
@@ -360,6 +641,21 @@ export function actaVerificacionDe({ solicitud, convocatoria, fila, verificacion
         ]),
       },
       ...seccionExpediente(solicitud, convocatoria),
+      // Restauración: superficie medida en campo y ajuste del apoyo (RO RHF 7.2, 8.1.9 c y 10.1 u)
+      ...(verificacion.porcentaje === null || verificacion.porcentaje === undefined
+        ? []
+        : [
+            {
+              titulo: "Superficie trabajada y ajuste del apoyo",
+              filas: filas([
+                ["Superficie asignada en el contrato", `${verificacion.superficieAsignada} ha`],
+                ["Superficie trabajada (medida en campo)", `${verificacion.superficieTrabajada} ha`],
+                ["Porcentaje realizado", `${verificacion.porcentaje}%`],
+                ["Apoyo final", verificacion.montoFinal === null ? "Sin ajuste: procede el reintegro (RO RHF 8.1.9 c)" : moneda(verificacion.montoFinal)],
+                ["Segunda ministración", moneda(verificacion.segundaMinistracion ?? 0)],
+              ]),
+            },
+          ]),
       {
         titulo: "Compromisos verificados",
         lista: verificacion.compromisos.map((c) => `${c.cumplido ? "Cumplido" : "No cumplido"}: ${c.texto}`),

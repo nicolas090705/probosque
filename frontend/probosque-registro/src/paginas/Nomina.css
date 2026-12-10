@@ -1,0 +1,26 @@
+/* Nómina de ministraciones */
+.no-filtros {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 1rem;
+  margin: 1rem 0;
+}
+.no-filtros .app-campo {
+  min-width: 16rem;
+  margin: 0;
+}
+.no-celda small {
+  display: block;
+}
+.no-celda--pagada {
+  background: var(--musgo);
+}
+.no-celda--en_tramite {
+  background: var(--ambar-fondo);
+}
+.li-total th,
+.li-total td {
+  font-weight: 700;
+  border-top: 2px solid var(--linea);
+}

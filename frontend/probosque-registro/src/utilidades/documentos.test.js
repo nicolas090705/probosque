@@ -93,21 +93,21 @@ describe("pantallas por rol", () => {
   const rutas = (usuario) => seccionesDe(usuario).map((s) => s.a);
 
   it("sin sesión se ven las convocatorias y la consulta con folio", () => {
-    expect(rutas(null)).toEqual(["/", "/estatus"]); // consulta con folio + correo
+    expect(rutas(null)).toEqual(["/", "/estatus", "/lista-oficial"]); // consulta con folio + correo y lista pública
   });
 
   it("cada rol ve únicamente sus pantallas de trabajo", () => {
     expect(rutas({ rol: ROLES.SOLICITANTE })).toEqual(["/", "/estatus"]);
-    expect(rutas({ rol: ROLES.DELEGACION })).toEqual(["/", "/recepcion", "/pagos-disponibles", "/verificacion-final"]);
-    expect(rutas({ rol: ROLES.JURIDICO })).toEqual(["/", "/dictamenes", "/resultados", "/contratos", "/reintegros"]);
-    expect(rutas({ rol: ROLES.COMITE })).toEqual(["/", "/listados", "/resultados", "/adhesion", "/formalizacion", "/beneficiarios", "/ministraciones", "/sanciones", "/cierre", "/padron", "/certificados"]);
+    expect(rutas({ rol: ROLES.DELEGACION })).toEqual(["/", "/recepcion", "/diagnostico", "/pagos-disponibles", "/verificacion-final", "/expedientes"]);
+    expect(rutas({ rol: ROLES.JURIDICO })).toEqual(["/", "/dictamenes", "/resultados", "/contratos", "/reintegros", "/expedientes"]);
+    expect(rutas({ rol: ROLES.COMITE })).toEqual(["/", "/listados", "/resultados", "/adhesion", "/formalizacion", "/beneficiarios", "/ministraciones", "/sanciones", "/cierre", "/padron", "/certificados", "/expedientes"]);
     // El Capitán ve lo mismo que el Comité; además aprueba el listado definitivo (en Listados.jsx)
     expect(rutas({ rol: ROLES.CAPITAN })).toEqual(rutas({ rol: ROLES.COMITE }));
-    expect(rutas({ rol: ROLES.DIRECCION })).toEqual(["/", "/publicar", "/beneficiarios"]);
-    expect(rutas({ rol: ROLES.TECNICO })).toEqual(["/", "/dictamen-tecnico", "/seguimiento"]);
-    expect(rutas({ rol: ROLES.VIVERO })).toEqual(["/", "/planta"]);
-    expect(rutas({ rol: ROLES.SERVICIOS })).toEqual(["/", "/solicitudes-cheque"]);
-    expect(rutas({ rol: ROLES.FINANZAS })).toEqual(["/", "/pagos"]);
+    expect(rutas({ rol: ROLES.DIRECCION })).toEqual(["/", "/publicar", "/beneficiarios", "/expedientes"]);
+    expect(rutas({ rol: ROLES.TECNICO })).toEqual(["/", "/dictamen-tecnico", "/seguimiento", "/expedientes"]);
+    expect(rutas({ rol: ROLES.VIVERO })).toEqual(["/", "/planta", "/expedientes"]);
+    expect(rutas({ rol: ROLES.SERVICIOS })).toEqual(["/", "/solicitudes-cheque", "/expedientes"]);
+    expect(rutas({ rol: ROLES.FINANZAS })).toEqual(["/", "/pagos", "/nomina", "/expedientes"]);
   });
 
   it("hay una cuenta de ventanilla por cada delegación", () => {
@@ -117,11 +117,13 @@ describe("pantallas por rol", () => {
 });
 
 describe("contrato de adhesión firmado por el Comité", () => {
-  const resultado = { folioProyecto: "RHF-2026-P001", monto: 10000, ejercicio: "2026" };
-  const contrato = { numero: "CA-RHF-2026-P001", superficie: 5, fundamento: "RO", generadoEl: "2026-12-09" };
+  // Manejo Forestal: el Comité lo firma al generarlo. Restauración firma en papel con sus propios firmantes.
+  const mfs = { id: 8, programa: "manejo-forestal" };
+  const resultado = { folioProyecto: "MFS-2026-P001", monto: 10000, ejercicio: "2026" };
+  const contrato = { numero: "CA-MFS-2026-P001", superficie: 5, fundamento: "RO", generadoEl: "2026-12-09" };
 
   it("lleva el sello de firma del Comité cuando se genera firmado", () => {
-    const firmado = contratoDe({ solicitud, convocatoria, resultado, contrato, conValidacion: false, firmaComite: "2026-12-09T16:30:00Z" });
+    const firmado = contratoDe({ solicitud, convocatoria: mfs, resultado, contrato, conValidacion: false, firmaComite: "2026-12-09T16:30:00Z" });
     const comite = firmado.firmas.at(-1);
     expect(comite.texto).toBe("PROBOSQUE · Comité de Admisión y Seguimiento");
     expect(comite.sello).toMatch(/^Firmado electrónicamente\n9 de diciembre de 2026/);
@@ -130,7 +132,13 @@ describe("contrato de adhesión firmado por el Comité", () => {
   });
 
   it("sin firmaComite el renglón queda vacío", () => {
-    const borrador = contratoDe({ solicitud, convocatoria, resultado, contrato });
+    const borrador = contratoDe({ solicitud, convocatoria: mfs, resultado, contrato });
     expect(borrador.firmas.at(-1)).toBe("PROBOSQUE · Comité de Admisión y Seguimiento");
+  });
+
+  it("Restauración conserva su firmante aunque llegue firmaComite", () => {
+    const rhf = contratoDe({ solicitud, convocatoria, resultado, contrato, conValidacion: false, firmaComite: "2026-12-09T16:30:00Z" });
+    expect(rhf.firmas.at(-1)).toBe("PROBOSQUE · Dirección de Restauración y Fomento Forestal");
+    expect(rhf.pie).not.toMatch(/firmado electrónicamente/);
   });
 });

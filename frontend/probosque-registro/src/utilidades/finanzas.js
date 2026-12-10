@@ -1,7 +1,7 @@
 // Módulo 4 · Finanzas. Reglas puras (sin React) que repiten las de Django para avisar antes de enviar;
 // el backend las vuelve a revisar. Pantallas:
 //   paginas/Ministraciones.jsx    HU-4.1-01 el Comité asigna el esquema de pago
-//   paginas/SolicitudesCheque.jsx HU-4.1-02 Servicios Ambientales integra los soportes y turna a Finanzas
+//   paginas/SolicitudesCheque.jsx HU-4.1-02 el Área Responsable del Programa integra los soportes y turna a Finanzas
 //   paginas/Pagos.jsx             HU-4.1-03 Finanzas registra el cheque o el depósito
 //   paginas/PagosDisponibles.jsx  HU-4.1-04 la Ventanilla avisa a la persona beneficiaria
 //   paginas/Reintegros.jsx        HU-4.2-01 la Unidad Jurídica requiere el reintegro

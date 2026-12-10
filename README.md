@@ -58,7 +58,7 @@ Cada usuario ve solo las pantallas de su rol. El personal de PROBOSQUE entra con
 |---|---|---|
 | Persona solicitante | La que crea con su folio | Mis solicitudes (estatus, acuse y subsanación) |
 | Dirección General | `direccion@probosque.test` | Publicar convocatorias |
-| Delegación Regional | `delegacion.toluca@probosque.test` (una por delegación) | Recepción y cotejo de expedientes |
+| Delegación Regional | `delegacion.toluca@probosque.test` (una por delegación) | Recepción, cotejo y visitas de campo (Restauración) |
 | Unidad Jurídica | `juridico@probosque.test` | Dictámenes, Resultados y Contratos |
 | Instancia Ejecutora / Comité | `comite@probosque.test` | Listados y Resultados |
 
@@ -97,6 +97,10 @@ Los listados (`/api/listados/`) y los contratos de Jurídico (`/api/contratos/`)
 
 Los archivos que suben los usuarios (`backend/media/`), `node_modules/` y `.venv/` no se guardan en Git: cada quien los genera en su computadora.
 
+### Restauración Hidrológico-Forestal
+
+Las reglas de RHF (visita de campo con Diagnóstico Técnico, listas de criterios de los dictámenes, monto por superficie verificada, verificación final con ajuste de superficie y segunda ministración) están explicadas en [`docs/restauracion/README.md`](docs/restauracion/README.md).
+
 ## Organización del backend
 
 Un backend Django con una app por módulo:
@@ -107,4 +111,4 @@ Un backend Django con una app por módulo:
 | `aprobacion` | 2 · Aprobación | 2.1 a 2.9 |
 | `seguimiento` | 3 · Seguimiento | 3.1 a 3.3 (pendiente) |
 | `finanzas` | 4 · Finanzas | 4.1 y 4.2 (pendiente) |
-| `cierre` | 5 · Cierre | 5.1 a 5.5 (pendiente) |
+| `cierre` | 5 · Cierre | 5.2 verificación técnica final de Restauración; 5.1, 5.3 a 5.5 pendientes |

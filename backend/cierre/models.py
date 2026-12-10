@@ -6,10 +6,13 @@
 #   HU-5.5-01 Formalización y distribución      → Certificado: firmas, PDF firmado, plazo y envío
 # Todo cuelga de Solicitud, igual que los módulos 2 a 4. Las reglas viven en clean().
 # El orden es: verificación final que cumple → cierre CONCLUIDO → padrón y certificado.
+# Restauración Hidrológico-Forestal agrega a la verificación la superficie trabajada, su porcentaje y el ajuste
+# de la segunda ministración, y no lleva certificado (ver la sección "Restauración" abajo).
 import hashlib
 import hmac
 import json
 from datetime import timezone as dt_timezone
+from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -17,10 +20,11 @@ from django.db import models
 from django.db.models import Sum
 from django.utils import timezone
 
+from aprobacion.models import DiagnosticoTecnico, es_rhf
 from finanzas.models import Ministracion, SoporteMinistracion
-from registro.apoyos import PROGRAMA_MFS
+from registro.apoyos import PROGRAMA_MFS, RFI_UNO
 from registro.models import Solicitud
-from registro.plazos import sumar_dias_habiles
+from registro.plazos import sumar_dias_habiles, ultimo_dia_habil
 from seguimiento.models import Reporte, es_pdf, formalizacion_de
 
 # Por definir con PROBOSQUE: las RO no fijan el plazo para entregar el certificado. Se cuenta desde que se genera.
@@ -32,6 +36,130 @@ def requiere_beneficiario_formalizado(solicitud, que):
         raise ValidationError(f'{que} solo aplica a personas beneficiarias (aprobadas por el Comité).')
     if formalizacion_de(solicitud) is None:
         raise ValidationError(f'{que} necesita el contrato de adhesión formalizado (HU-2.8-01).')
+
+
+# ---------- Restauración Hidrológico-Forestal (RO RHF 2026) ----------
+# La RO RHF pide medir en campo cuánta superficie se trabajó y pagar con ese porcentaje:
+#   7.2.1 a 7.2.3  la segunda ministración (30%) se paga "a la conclusión de las actividades comprometidas en el
+#                  Contrato de Adhesión, o en su caso la parte proporcional del porcentaje realizado".
+#   10.1 u y 8.1.9 c num. 4   solo se aceptan ajustes de 70% o más de la superficie asignada; con menos, procede el
+#                  reintegro. 8.1.9 b num. 15: la superficie no trabajada se cancela.
+#   10.1 n y t     la Delegación verifica en todos los predios después del aviso de término y entrega el formato
+#                  de verificación 10 días hábiles después de la fecha límite de las actividades.
+#   8.2            graduación = dar por concluido el apoyo "o en su caso el ajuste respectivo" (no hay certificado).
+PORCENTAJE_MINIMO_RHF = Decimal('70')
+CIEN = Decimal('100')
+CENTAVO = Decimal('0.01')
+
+# Lo que revisa la Delegación en la visita final de Restauración (además de la superficie trabajada).
+# Las actividades de cada concepto: RFI modalidad uno solo obras de conservación de suelos del PTRFI (7.2.1.1 b);
+# modalidad dos reforestación y 2 alternas (7.2.1.2 c); Bosques de agua reforestación y 1 alterna (7.2.2 c);
+# Preservación replante y 2 alternas (7.2.3 c).
+COMPROMISO_OBLIGATORIA_RHF = ('Realizó la actividad obligatoria de su concepto: reforestación, replante u obras de '
+                              'conservación de suelos y captación de agua del PTRFI (RO 7.2.1 a 7.2.3)')
+COMPROMISO_ALTERNAS_RHF = ('Realizó las actividades alternas del contrato: una en Bosques de agua y dos en Restauración '
+                           'Integral modalidad dos y en Preservación (RO 7.2.1.2 c, 7.2.2 c y 7.2.3 c)')
+COMPROMISO_POLIGONOS_RHF = 'Los trabajos están dentro de los polígonos dictaminados como procedentes (RO 8.1.7 h, 8.1.8 j y 10.1 u)'
+COMPROMISO_DENSIDAD_RHF = ('Respetó el área mínima que requiere la planta y las densidades de reforestación del '
+                           'ecosistema (RO 8.1.8 g y 10.1 u)')
+COMPROMISO_PLANTA_RHF = 'La planta que entregó PROBOSQUE quedó establecida en el predio (RO 8.1.7 k y 8.1.9 c num. 5)'
+
+
+def conceptos_rhf(solicitud):
+    """Conceptos con hectáreas verificadas en la visita de campo (HU-2.2-01); vacío si no hubo visita."""
+    diagnostico = DiagnosticoTecnico.objects.filter(solicitud=solicitud).first()
+    return set(diagnostico.hectareas_por_concepto()) if diagnostico else set()
+
+
+def compromisos_rhf(solicitud):
+    """Textos que debe revisar la verificación final de Restauración. Las alternas y la densidad no aplican si
+    solo hay Restauración Integral modalidad uno (obras de suelo, sin planta); la planta, si no se entregó."""
+    conceptos = conceptos_rhf(solicitud)
+    con_planta = not conceptos or conceptos - {RFI_UNO}
+    lista = [COMPROMISO_OBLIGATORIA_RHF]
+    if con_planta:
+        lista.append(COMPROMISO_ALTERNAS_RHF)
+    lista.append(COMPROMISO_POLIGONOS_RHF)
+    if con_planta:
+        lista.append(COMPROMISO_DENSIDAD_RHF)
+    if solicitud.vales_planta.filter(entregado_el__isnull=False).exists():
+        lista.append(COMPROMISO_PLANTA_RHF)
+    return lista
+
+
+def superficie_asignada_rhf(solicitud):
+    """Hectáreas del contrato (HU-2.7-01). Si Jurídica no lo guardó, la superficie verificada en campo, que es la
+    que se asienta en el contrato (RO 8.1.7 g). None si no hay ninguna."""
+    contrato = getattr(solicitud, 'contrato', None)
+    if contrato is not None:
+        return contrato.superficie
+    diagnostico = DiagnosticoTecnico.objects.filter(solicitud=solicitud).first()
+    verificada = diagnostico.superficie_verificada() if diagnostico else Decimal(0)
+    return verificada or None
+
+
+def fecha_limite_actividades(solicitud):
+    """RO RHF 10.1 t): último día hábil de septiembre; de octubre si tiene Restauración Integral modalidad uno."""
+    mes = 10 if RFI_UNO in conceptos_rhf(solicitud) else 9
+    return ultimo_dia_habil(solicitud.convocatoria.ejercicio, mes)
+
+
+def fecha_limite_verificacion(solicitud):
+    """RO RHF 10.1 t): la Delegación entrega el formato de verificación 10 días hábiles después."""
+    return sumar_dias_habiles(fecha_limite_actividades(solicitud), 10)
+
+
+def primera_ministracion_rhf(solicitud):
+    """Monto de la primera ministración (70%, RO 7.2): la asignada o, si todavía no hay esquema, el 70% del apoyo."""
+    primera = solicitud.ministraciones.filter(numero=1).first()
+    if primera is not None:
+        return primera.monto
+    return ((solicitud.monto_aprobado or Decimal(0)) * Decimal('0.70')).quantize(CENTAVO)
+
+
+def motivo_sin_verificacion(solicitud):
+    """Por qué todavía no se puede registrar la verificación final, o '' si sí se puede. La pantalla lo muestra
+    en lugar del formulario (diciendo quién sigue) y clean() lo usa para rechazar."""
+    if solicitud.estado != Solicitud.Estado.BENEFICIARIO:
+        return 'La verificación final solo aplica a personas beneficiarias (aprobadas por el Comité).'
+    if formalizacion_de(solicitud) is None:
+        return 'Falta formalizar el contrato de adhesión (pantalla "Formalización", HU-2.8-01).'
+    if Cierre.objects.filter(solicitud=solicitud).exists():
+        return 'El expediente ya está cerrado: la verificación final ya no se cambia.'
+    if not Reporte.objects.filter(solicitud=solicitud, tipo=Reporte.Tipo.FINAL).exists():
+        if not es_rhf(solicitud):
+            return 'La persona beneficiaria todavía no envía su informe final de actividades (HU-3.1-01).'
+        # Restauración: la Delegación verifica TODOS los predios (RO RHF 10.1 n). Sin aviso de término se espera a
+        # la fecha límite de las actividades (10.1 t); después se verifica de todos modos, para no dejarlo atorado.
+        limite = fecha_limite_actividades(solicitud)
+        if timezone.localdate() <= limite:
+            return ('La persona beneficiaria todavía no avisa el término de sus actividades (informe final, RO RHF 10.1 t). '
+                    'Lo envía desde "Mis solicitudes". Si no avisa, la Delegación verifica de todos modos después del '
+                    f'{limite:%d/%m/%Y}, fecha límite de las actividades (RO RHF 10.1 n).')
+    if es_rhf(solicitud) and superficie_asignada_rhf(solicitud) is None:
+        return ('No hay superficie asignada con qué comparar: falta el contrato de la Unidad Jurídica (pantalla '
+                '"Contratos", HU-2.7-01) o la visita de campo (HU-2.2-01).')
+    return ''
+
+
+def guia_verificacion(solicitud):
+    """Lo que necesita la pantalla de la Delegación para la visita final (GET /api/verificaciones-finales/guia/).
+    compromisos None = los del contrato de cada programa (los arma el frontend); en Restauración los da Django."""
+    guia = {'programa': solicitud.convocatoria.programa.clave, 'motivo': motivo_sin_verificacion(solicitud),
+            'compromisos': None}
+    if not es_rhf(solicitud):
+        return guia
+    asignada = superficie_asignada_rhf(solicitud)
+    guia.update({
+        'compromisos': compromisos_rhf(solicitud),
+        'superficie_asignada': float(asignada) if asignada is not None else None,
+        'monto_aprobado': float(solicitud.monto_aprobado or 0),
+        'primera_ministracion': float(primera_ministracion_rhf(solicitud)),
+        'porcentaje_minimo': float(PORCENTAJE_MINIMO_RHF),
+        'fecha_limite_actividades': fecha_limite_actividades(solicitud),
+        'fecha_limite_verificacion': fecha_limite_verificacion(solicitud),
+    })
+    return guia
 
 
 # ---------- HU-5.2-01 · Verificación técnica final ----------
@@ -57,6 +185,12 @@ class VerificacionFinal(models.Model):
     cargo = models.CharField(max_length=150)
     firmada_el = models.DateTimeField(null=True, blank=True, editable=False)
     sello = models.CharField(max_length=64, blank=True, editable=False)
+    # Solo Restauración (RO RHF 7.2, 8.1.9 y 10.1 u): las hectáreas que midió la Delegación; lo demás lo calcula
+    # el sistema. porcentaje = trabajada / asignada. monto_final = apoyo con ese porcentaje (None si no cumple).
+    superficie_trabajada = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    superficie_asignada = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, editable=False)
+    porcentaje = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, editable=False)
+    monto_final = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True, editable=False)
 
     class Meta:
         verbose_name = 'verificación técnica final'
@@ -70,6 +204,8 @@ class VerificacionFinal(models.Model):
                  self.firmante.strip(), self.cargo.strip(),
                  # En UTC: Postgres la regresa así, y el texto sellado debe ser idéntico al releerla
                  self.firmada_el.astimezone(dt_timezone.utc).isoformat() if self.firmada_el else '']
+        if self.porcentaje is not None:  # Restauración: la superficie medida también queda sellada
+            datos += [f'{self.superficie_trabajada:.2f}', f'{self.superficie_asignada:.2f}', f'{self.porcentaje:.2f}']
         return json.dumps(datos, ensure_ascii=False, sort_keys=True).encode()
 
     def firmar(self):
@@ -83,18 +219,40 @@ class VerificacionFinal(models.Model):
         esperado = hmac.new(settings.SECRET_KEY.encode(), self._contenido(), hashlib.sha256).hexdigest()
         return hmac.compare_digest(esperado, self.sello)
 
+    @property
+    def con_ajuste(self):
+        """Restauración: cumplió, pero en menos del 100% de la superficie (RO RHF 7.2 y 10.1 u)."""
+        return self.porcentaje is not None and self.resultado == self.Resultado.CUMPLE and self.porcentaje < CIEN
+
+    @property
+    def resultado_texto(self):
+        if self.con_ajuste:
+            return f'Cumple con ajuste ({float(self.porcentaje):g}% de la superficie)'
+        if self.porcentaje is not None and self.resultado == self.Resultado.NO_CUMPLE:
+            return f'No cumple ({float(self.porcentaje):g}% de la superficie): procede reintegro'
+        return self.get_resultado_display()
+
+    @property
+    def segunda_ministracion(self):
+        """Restauración: lo que queda por pagar después de la primera ministración (RO 7.2). None en los demás
+        programas; 0 si no cumple (no hay segunda y procede el reintegro, RO 8.1.9 c)."""
+        if self.porcentaje is None:
+            return None
+        if self.resultado != self.Resultado.CUMPLE or self.monto_final is None:
+            return Decimal(0)
+        return max(Decimal(0), self.monto_final - primera_ministracion_rhf(self.solicitud))
+
     def clean(self):
         if not self.solicitud_id:
             return
         solicitud = self.solicitud
-        requiere_beneficiario_formalizado(solicitud, 'La verificación final')
-        if Cierre.objects.filter(solicitud=solicitud).exists():
-            raise ValidationError('El expediente ya está cerrado: la verificación final ya no se cambia.')
+        motivo = motivo_sin_verificacion(solicitud)  # beneficiaria, contrato formalizado, sin cierre e informe final
+        if motivo:
+            raise ValidationError(motivo)
         anterior = VerificacionFinal.objects.filter(pk=self.pk).first()
         if anterior and anterior.resultado == self.Resultado.CUMPLE:
             raise ValidationError('La verificación final ya se firmó con resultado "cumple"; no se vuelve a registrar.')
-        if not Reporte.objects.filter(solicitud=solicitud, tipo=Reporte.Tipo.FINAL).exists():
-            raise ValidationError('La persona beneficiaria todavía no envía su informe final de actividades (HU-3.1-01).')
+        rhf = es_rhf(solicitud)
 
         errores = {}
         formalizacion = formalizacion_de(solicitud)
@@ -106,10 +264,18 @@ class VerificacionFinal(models.Model):
         lista = self.compromisos if isinstance(self.compromisos, list) else []
         if not lista or not all(isinstance(c, dict) and str(c.get('texto', '')).strip() and isinstance(c.get('cumplido'), bool) for c in lista):
             errores['compromisos'] = 'Marca si se cumplió cada compromiso del contrato.'
-        elif self.resultado == self.Resultado.CUMPLE and not all(c['cumplido'] for c in lista):
-            errores['resultado'] = 'Hay compromisos sin cumplir: el resultado no puede ser "cumple".'
-        elif self.resultado == self.Resultado.NO_CUMPLE and all(c['cumplido'] for c in lista):
-            errores['resultado'] = 'Todos los compromisos están cumplidos: el resultado debe ser "cumple".'
+        elif rhf:
+            errores.update(self._revisar_rhf(lista))
+        if 'compromisos' not in errores and 'superficie_trabajada' not in errores:
+            # Restauración: con menos del 70% de la superficie no se acepta ajuste (RO RHF 8.1.9 c num. 4 y 10.1 u)
+            poca_superficie = rhf and self.porcentaje < PORCENTAJE_MINIMO_RHF
+            if self.resultado == self.Resultado.CUMPLE and not all(c['cumplido'] for c in lista):
+                errores['resultado'] = 'Hay compromisos sin cumplir: el resultado no puede ser "cumple".'
+            elif self.resultado == self.Resultado.CUMPLE and poca_superficie:
+                errores['resultado'] = (f'Se trabajó el {float(self.porcentaje):g}% de la superficie asignada: con menos del 70% '
+                                        'no se acepta ajuste y el resultado es "no cumple" (RO RHF 8.1.9 c num. 4 y 10.1 u).')
+            elif self.resultado == self.Resultado.NO_CUMPLE and all(c['cumplido'] for c in lista) and not poca_superficie:
+                errores['resultado'] = 'Todos los compromisos están cumplidos: el resultado debe ser "cumple".'
         if self.resultado == self.Resultado.NO_CUMPLE and not self.observaciones.strip():
             errores['observaciones'] = 'Explica qué compromisos no se cumplieron.'
         if not self.firmante.strip():
@@ -120,6 +286,62 @@ class VerificacionFinal(models.Model):
             errores['acta'] = 'El acta de la visita debe ser un PDF.'
         if errores:
             raise ValidationError(errores)
+
+    def _revisar_rhf(self, lista):
+        """Restauración: superficie trabajada y compromisos de la RO RHF. Si todo está bien, calcula el porcentaje
+        y el monto final. Devuelve {campo: mensaje}."""
+        errores = {}
+        asignada = superficie_asignada_rhf(self.solicitud)
+        if self.superficie_trabajada is None:
+            errores['superficie_trabajada'] = 'Captura las hectáreas trabajadas que se midieron en campo (RO RHF 10.1 n y u).'
+        elif self.superficie_trabajada < 0:
+            errores['superficie_trabajada'] = 'Las hectáreas no pueden ser negativas.'
+        elif self.superficie_trabajada > asignada:
+            errores['superficie_trabajada'] = (f'No puede pasar de la superficie asignada ({float(asignada):g} ha): lo trabajado '
+                                               'fuera de los polígonos dictaminados no cuenta (RO RHF 8.1.8 j).')
+        textos = {str(c['texto']).strip() for c in lista}
+        faltan = [t for t in compromisos_rhf(self.solicitud) if t not in textos]
+        if faltan:
+            errores['compromisos'] = 'Falta revisar: ' + '; '.join(faltan) + '.'
+        if not errores:
+            self.calcular_rhf()
+        return errores
+
+    def calcular_rhf(self):
+        """Porcentaje de la superficie asignada y apoyo final. Con 70% o más y los compromisos cumplidos, el apoyo
+        es la parte proporcional (RO RHF 7.2); si no, no hay ajuste: procede el reintegro (RO 8.1.9 c)."""
+        self.superficie_asignada = superficie_asignada_rhf(self.solicitud)
+        self.porcentaje = min(CIEN, self.superficie_trabajada * CIEN / self.superficie_asignada).quantize(CENTAVO)
+        cumplidos = all(c.get('cumplido') is True for c in self.compromisos)
+        if cumplidos and self.porcentaje >= PORCENTAJE_MINIMO_RHF:
+            self.monto_final = ((self.solicitud.monto_aprobado or Decimal(0)) * self.porcentaje / CIEN).quantize(CENTAVO)
+        else:
+            self.monto_final = None
+
+
+def aplicar_ajuste_rhf(verificacion):
+    """RO RHF 7.2 y 10.1 o: con la verificación que cumple, la segunda ministración (todavía sin tramitar) se ajusta a
+    la parte proporcional del porcentaje realizado. Con exactamente 70% no queda segunda: el apoyo termina con la
+    primera (8.1.9 b num. 15). Regresa el texto para el historial, o '' si no cambió nada."""
+    if verificacion.porcentaje is None or verificacion.resultado != VerificacionFinal.Resultado.CUMPLE:
+        return ''
+    solicitud = verificacion.solicitud
+    segunda = solicitud.ministraciones.filter(numero=2).first()
+    if segunda is None or segunda.estado != Ministracion.Estado.PROGRAMADA:
+        return ''
+    nuevo = verificacion.segunda_ministracion
+    if nuevo == segunda.monto:
+        return ''
+    if nuevo <= 0:
+        segunda.delete()
+        solicitud.ministraciones.filter(numero=1).update(de_total=1)
+        return (f'Con el {float(verificacion.porcentaje):g}% de la superficie trabajada no queda segunda ministración: el apoyo '
+                'termina con la primera (RO RHF 8.1.9 b num. 15).')
+    anterior = segunda.monto
+    segunda.monto = nuevo
+    segunda.save(update_fields=['monto'])
+    return (f'La segunda ministración se ajustó de ${anterior:,.2f} a ${nuevo:,.2f} por el {float(verificacion.porcentaje):g}% '
+            'de superficie trabajada (RO RHF 7.2 y 10.1 o).')
 
 
 # ---------- HU-5.1-01 · Expediente comprobatorio y cierre ----------
@@ -144,14 +366,15 @@ def expediente_de(solicitud):
          'detalle': solicitud.folio_proyecto or 'Sin folio de proyecto'},
         {'etapa': 'Aprobación', 'documento': 'Contrato de adhesión firmado', 'listo': formalizacion is not None,
          'detalle': f'Firmado el {formalizacion.firmado_el:%d/%m/%Y}' if formalizacion else 'Sin formalizar'},
-        {'etapa': 'Seguimiento', 'documento': 'Reportes de cumplimiento e informe final', 'listo': informe_final,
+        {'etapa': 'Seguimiento', 'documento': ('Aviso de término de actividades (informe final, RO RHF 10.1 t)' if es_rhf(solicitud)
+                                                 else 'Reportes de cumplimiento e informe final'), 'listo': informe_final,
          'detalle': f'{len(reportes)} reporte(s)' + ('' if informe_final else ', falta el informe final')},
         {'etapa': 'Finanzas', 'documento': 'Ministraciones pagadas', 'listo': bool(ministraciones) and len(pagadas) == len(ministraciones),
          'detalle': f'{len(pagadas)} de {len(ministraciones)} pagada(s)' if ministraciones else 'Sin ministraciones asignadas'},
         {'etapa': 'Finanzas', 'documento': 'Sin reintegros requeridos', 'listo': reintegros == 0,
          'detalle': 'Ninguno' if reintegros == 0 else f'{reintegros} reintegro(s) requerido(s)'},
         {'etapa': 'Cierre', 'documento': 'Verificación técnica final firmada', 'listo': bool(verificacion and verificacion.resultado == VerificacionFinal.Resultado.CUMPLE),
-         'detalle': verificacion.get_resultado_display() if verificacion else 'Sin registrar'},
+         'detalle': verificacion.resultado_texto if verificacion else 'Sin registrar'},
     ]
     if solicitud.convocatoria.programa.clave == PROGRAMA_MFS:
         # RO MFS 8.2: la graduación pide el entregable. Puede llegar como reporte de la persona beneficiaria
@@ -296,6 +519,9 @@ class Certificado(models.Model):
     def clean(self):
         if not self.solicitud_id:
             return
+        if es_rhf(self.solicitud):
+            raise ValidationError('Las RO de Restauración (8.2) no prevén certificado de graduación: el apoyo se da por '
+                                  'concluido con el cierre del expediente (HU-5.1-01) y su envío al Padrón (HU-5.3-01).')
         cierre = Cierre.objects.filter(solicitud_id=self.solicitud_id).first()
         if cierre is None or cierre.resultado != Cierre.Resultado.CONCLUIDO:
             raise ValidationError('El certificado se genera cuando el expediente se cerró como concluido (HU-5.1-01).')

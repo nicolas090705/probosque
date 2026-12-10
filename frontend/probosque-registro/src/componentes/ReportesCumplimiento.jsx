@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { useAlmacen } from "../estado/Almacen";
+import { reporteCumplimientoDe } from "../utilidades/documentos";
+import { pdfComoArchivo } from "../utilidades/pdf";
 import { fechaLarga, hoyISO } from "../utilidades/reglas";
 import { mesLargo, periodosPendientes, validarReporte } from "../utilidades/seguimiento";
 import ZonaArchivo from "./ZonaArchivo";
@@ -8,11 +10,15 @@ import "./ReportesCumplimiento.css";
 
 // HU-3.1-01 · La persona beneficiaria carga, envía y consulta sus reportes de cumplimiento con sus soportes.
 // Aparece en "Mis solicitudes" cuando el contrato ya está formalizado (HU-2.8-01).
-const VACIO = { tipo: "PERIODICO", periodo: "", actividades: "" };
+// formato = "SISTEMA": se llena aquí y el sistema genera el PDF · "PROPIO": la persona sube su PDF
+const VACIO = { tipo: "PERIODICO", periodo: "", actividades: "", recorridos: "", superficie: "", incidencias: "", formato: "SISTEMA" };
 const TITULO = { FINAL: "Informe final de actividades", ENTREGABLE: "Entregable del concepto aprobado" };
+// RO RHF 10.1 t: en Restauración el informe final es el aviso de que se terminaron las actividades. Con él, la
+// Delegación Regional mide en campo la superficie trabajada (HU-5.2-01) y se tramita la segunda ministración.
+const AVISO_RHF = "Aviso de término de actividades (informe final)";
 
 export default function ReportesCumplimiento({ solicitudId }) {
-  const { leerMisReportes, enviarReporte } = useAlmacen();
+  const { leerMisReportes, enviarReporte, solicitudes } = useAlmacen();
   const [datosContrato, setDatosContrato] = useState(undefined); // undefined = cargando
   const [abierto, setAbierto] = useState(false);
   const [datos, setDatos] = useState(VACIO);
@@ -39,6 +45,8 @@ export default function ReportesCumplimiento({ solicitudId }) {
   if (datosContrato === null) return <p className="app-aviso app-aviso--alerta" role="alert">{error}</p>;
 
   const { firmadoEl, fechaLimite, reportes, tipos } = datosContrato;
+  const rhf = solicitudes.find((s) => s.id === solicitudId)?.programa === "restauracion";
+  const tituloDe = (tipo) => (tipo === "FINAL" && rhf ? AVISO_RHF : TITULO[tipo]);
   // MFS no reporta por mes: entrega su entregable (bitácora o autorización / solicitud de auditoría) y el final
   const mensual = tipos.includes("PERIODICO");
   const enviados = reportes.filter((r) => r.tipo === "PERIODICO").map((r) => r.periodo);
@@ -61,7 +69,15 @@ export default function ReportesCumplimiento({ solicitudId }) {
 
   const enviar = async (e) => {
     e.preventDefault();
-    const reporte = { ...datos, archivo: archivo[0], soportes };
+    // Con el formato del sistema, el PDF se arma aquí mismo con lo que se capturó
+    const generado =
+      datos.formato === "SISTEMA" && datos.actividades.trim()
+        ? await pdfComoArchivo(reporteCumplimientoDe({
+            ...datos, solicitud: solicitudes.find((s) => s.id === solicitudId),
+            periodoTexto: datos.tipo === "FINAL" ? "" : mesLargo(datos.periodo), hoy: hoyISO(),
+          }))
+        : archivo[0];
+    const reporte = { ...datos, archivo: generado, soportes };
     const nuevos = validarReporte(reporte);
     setErrores(nuevos);
     if (Object.keys(nuevos).length) return;
@@ -87,6 +103,13 @@ export default function ReportesCumplimiento({ solicitudId }) {
       <p className="db-nota">
         Contrato firmado el {fechaLarga(firmadoEl)}. Entrega un reporte por mes con las actividades que realizaste y
         sus soportes (fotos, listas, minutas) hasta el {fechaLarga(fechaLimite)}; al terminar, envía tu informe final.
+        {rhf && (
+          <>
+            {" "}En Restauración ese informe es tu <strong>aviso de término de actividades</strong>: con él, la Delegación
+            Regional mide en campo la superficie que trabajaste y se paga la segunda ministración, completa o en la parte
+            proporcional si trabajaste al menos el 70% (RO RHF 7.2 y 10.1 t).
+          </>
+        )}
       </p>
 
       {aviso && <p className="app-aviso" role="status">{aviso}</p>}
@@ -98,7 +121,7 @@ export default function ReportesCumplimiento({ solicitudId }) {
           {reportes.map((r) => (
             <li key={r.id}>
               <div>
-                <strong>{r.tipo === "PERIODICO" ? mesLargo(r.periodo) : TITULO[r.tipo]}</strong>
+                <strong>{r.tipo === "PERIODICO" ? mesLargo(r.periodo) : tituloDe(r.tipo)}</strong>
                 <small>Enviado el {fechaLarga(r.enviadoEl)}</small>
                 <p>{r.actividades}</p>
               </div>
@@ -142,7 +165,7 @@ export default function ReportesCumplimiento({ solicitudId }) {
               <select id="rc-tipo" value={datos.tipo} onChange={(e) => setDatos({ ...datos, tipo: e.target.value })}>
                 {periodos.length > 0 && <option value="PERIODICO">Reporte mensual</option>}
                 {faltaEntregable && <option value="ENTREGABLE">{TITULO.ENTREGABLE}</option>}
-                {puedeFinal && <option value="FINAL">Informe final de actividades</option>}
+                {puedeFinal && <option value="FINAL">{tituloDe("FINAL")}</option>}
               </select>
             </div>
             {datos.tipo === "PERIODICO" && (
@@ -170,11 +193,40 @@ export default function ReportesCumplimiento({ solicitudId }) {
               />
               {errores.actividades && <small className="db-error">{errores.actividades}</small>}
             </div>
-            <div className="app-campo db-ancho">
-              <label htmlFor="rc-archivo">Reporte en el formato establecido (PDF)</label>
-              <ZonaArchivo id="rc-archivo" archivos={archivo} accept=".pdf" invalida={Boolean(errores.archivo)} onCambiar={setArchivo} />
-              {errores.archivo && <small className="db-error">{errores.archivo}</small>}
-            </div>
+            {datos.formato === "SISTEMA" ? (
+              <>
+                <div className="app-campo">
+                  <label htmlFor="rc-recorridos">Recorridos o días de trabajo</label>
+                  <input id="rc-recorridos" type="number" min="0" value={datos.recorridos}
+                    onChange={(e) => setDatos({ ...datos, recorridos: e.target.value })} />
+                </div>
+                <div className="app-campo">
+                  <label htmlFor="rc-superficie">Superficie atendida (ha, opcional)</label>
+                  <input id="rc-superficie" type="number" min="0" step="0.01" value={datos.superficie}
+                    onChange={(e) => setDatos({ ...datos, superficie: e.target.value })} />
+                </div>
+                <div className="app-campo db-ancho">
+                  <label htmlFor="rc-incidencias">Incidencias o problemas encontrados (opcional)</label>
+                  <textarea id="rc-incidencias" rows={2} value={datos.incidencias}
+                    onChange={(e) => setDatos({ ...datos, incidencias: e.target.value })} />
+                </div>
+                <p className="db-ancho rc-nota">
+                  Al enviar, el sistema genera tu reporte en PDF con estos datos.{" "}
+                  <button type="button" className="app-enlace" onClick={() => setDatos({ ...datos, formato: "PROPIO" })}>
+                    Prefiero subir mi propio PDF
+                  </button>
+                </p>
+              </>
+            ) : (
+              <div className="app-campo db-ancho">
+                <label htmlFor="rc-archivo">Reporte en el formato establecido (PDF)</label>
+                <ZonaArchivo id="rc-archivo" archivos={archivo} accept=".pdf" invalida={Boolean(errores.archivo)} onCambiar={setArchivo} />
+                {errores.archivo && <small className="db-error">{errores.archivo}</small>}
+                <button type="button" className="app-enlace" onClick={() => setDatos({ ...datos, formato: "SISTEMA" })}>
+                  Mejor llenar el formato aquí
+                </button>
+              </div>
+            )}
             <div className="app-campo db-ancho">
               <label htmlFor="rc-soportes">Soportes: fotos o documentos (PDF, JPG o PNG)</label>
               <ZonaArchivo

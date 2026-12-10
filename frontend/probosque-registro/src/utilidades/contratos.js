@@ -1,4 +1,6 @@
+import { fundamentoDePrograma } from "../datos/clausulasContrato";
 import { ESTADOS, nombrePrograma } from "../datos/catalogos";
+import { contratoDe } from "./documentos";
 import { nombreSolicitante, RESULTADO_FINAL, superficieSolicitada } from "./resultados";
 
 // HU-2.7-01 · Estructuración y validación de contratos (Unidad Jurídica).
@@ -33,6 +35,7 @@ export const numeroContrato = (folioProyecto) => `CA-${folioProyecto}`;
 
 // Texto inicial del fundamento legal. La Unidad Jurídica lo completa con los numerales que apliquen.
 export const fundamentoPorOmision = (programa, ejercicio) =>
+  (programa === "restauracion" ? fundamentoDePrograma(programa, ejercicio) : null) ??
   `Reglas de Operación del programa ${nombrePrograma(programa)} para el ejercicio fiscal ${ejercicio} y su ` +
   "Convocatoria vigente, en lo relativo a la formalización del apoyo mediante contrato de adhesión.";
 
@@ -128,6 +131,19 @@ export const contratoParaEnviar = (resultado, solicitud, guardado, hoy) => ({
   fundamento: guardado?.fundamento ?? fundamentoPorOmision(resultado.programa, resultado.ejercicio),
   generadoEl: hoy,
 });
+
+// El contrato de una fila de beneficiariosDe(), tal como se envía, se firma y se descarga.
+// Un solo lugar para armarlo: así el PDF que llega por correo y el que se firma dicen lo mismo.
+// firmaComite: fecha y hora (ISO) en que el Comité lo firma al generarlo; null = renglón de firma vacío
+export const documentoContrato = (fila, { convocatorias, contratos, hoy, firmaComite = null }) =>
+  contratoDe({
+    solicitud: fila.solicitud,
+    convocatoria: convocatorias.find((c) => c.id === fila.convocatoriaId),
+    resultado: fila,
+    contrato: contratoParaEnviar(fila, fila.solicitud, contratos[fila.id], fila.envio?.fecha ?? hoy), // fecha del envío: el mismo PDF que llegó
+    conValidacion: false,
+    firmaComite,
+  });
 
 // ---------- HU-2.8-01 · Formalización del contrato (Instancia Ejecutora) ----------
 

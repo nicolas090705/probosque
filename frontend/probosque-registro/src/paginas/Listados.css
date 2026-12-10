@@ -149,6 +149,43 @@
   .li-resumen { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+/* Puntaje de priorización: se despliega para ver qué criterio suma cada punto */
+.li-desglose summary {
+  cursor: pointer;
+  white-space: nowrap;
+  color: var(--pino);
+}
+.li-desglose ol {
+  margin: 8px 0 4px;
+  padding-left: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  min-width: 260px;
+  font-size: 0.85rem;
+  color: var(--tinta-suave);
+}
+.li-desglose li span {
+  font-weight: 700;
+  margin-right: 4px;
+}
+.li-desglose li b {
+  float: right;
+  margin-left: 8px;
+}
+.li-desglose li.li-cumple {
+  color: var(--tinta);
+}
+.li-desglose li.li-cumple b {
+  color: var(--pino);
+}
+.li-concuerda {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.8rem;
+  color: var(--pino);
+}
+
 /* HU-2.5-01 · Criterios de priorización (RO 8.1.2) */
 .li-orden {
   margin: 0 0 12px;

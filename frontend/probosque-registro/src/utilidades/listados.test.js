@@ -72,6 +72,14 @@ describe("ordenPrioridad", () => {
     expect(orden).toEqual([2, 1]);
   });
 
+  it("en Restauración el puntaje de preferencia del dictamen técnico no cambia el orden (RO RHF 8.1.2 n, punto 7)", () => {
+    const orden = ordenPrioridad([
+      { id: 1, registradaEl: "2026-03-01", puntajeTecnico: 90, prioridad: { regla: "FECHA", puntaje: null } },
+      { id: 2, registradaEl: "2026-02-01", puntajeTecnico: 10, prioridad: { regla: "FECHA", puntaje: null } },
+    ]).map((s) => s.id);
+    expect(orden).toEqual([2, 1]);
+  });
+
   it("primero el puntaje técnico más alto; si empatan, la que se registró antes (RO MFS 8.1.1.3)", () => {
     const orden = ordenPrioridad([
       { id: 1, registradaEl: "2026-02-10", puntajeTecnico: 80 },
@@ -91,13 +99,25 @@ describe("ordenPrioridad", () => {
   });
 });
 
-describe("predios públicos (RO MFS 8.1.1.1)", () => {
+describe("predios públicos (RO MFS 8.1.1.1 y RO RHF 8.1.2 m)", () => {
   it("van al final aunque tengan mejor puntaje", () => {
     const orden = ordenPrioridad([
       { id: 1, registradaEl: "2026-01-01", puntajeTecnico: 90, predioPublico: "Sí" },
       { id: 2, registradaEl: "2026-01-02", puntajeTecnico: 50, predioPublico: "No" },
     ]);
     expect(orden.map((s) => s.id)).toEqual([2, 1]);
+  });
+
+  it("en Restauración lo dice el criterio m del dictamen técnico, aunque se haya registrado antes", () => {
+    const fecha = { regla: "FECHA", puntaje: null };
+    const orden = ordenPrioridad([
+      { id: 1, programa: "restauracion", registradaEl: "2026-01-01", prioridad: fecha,
+        desglosePuntaje: [{ criterio: "8.1.2 m)", cumple: false }] },
+      { id: 2, programa: "restauracion", registradaEl: "2026-01-02", prioridad: fecha,
+        desglosePuntaje: [{ criterio: "8.1.2 m)", cumple: true }] },
+      { id: 3, programa: "restauracion", registradaEl: "2026-01-03", prioridad: fecha, desglosePuntaje: [] },
+    ]);
+    expect(orden.map((s) => s.id)).toEqual([2, 3, 1]);
   });
 });
 

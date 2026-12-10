@@ -2,8 +2,9 @@
 from datetime import timedelta
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.utils import timezone
 
-from aprobacion.models import CuentaBancaria, FirmaContrato, Formalizacion
+from aprobacion.models import Contrato, CuentaBancaria, FirmaContrato, Formalizacion
 from finanzas.tests import CLABE
 from seguimiento.tests import BaseSeguimiento, pdf
 
@@ -11,6 +12,9 @@ from seguimiento.tests import BaseSeguimiento, pdf
 class FirmaContratoTests(BaseSeguimiento):
 
     def enviar(self):
+        # HU-2.7-01: el contrato solo se envía si la Unidad Jurídica ya lo generó y validó
+        Contrato.objects.get_or_create(solicitud=self.solicitud, defaults={
+            'superficie': 10, 'fundamento': 'RO vigentes', 'validado_el': timezone.localdate()})
         self.client.credentials()  # el Comité envía sin token
         r = self.client.post(f'/api/expedientes/{self.solicitud.id}/enviar-contrato/', {
             'contrato': SimpleUploadedFile('contrato.pdf', b'%PDF contrato de prueba'),

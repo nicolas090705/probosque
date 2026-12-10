@@ -9,6 +9,9 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('aprobacion', '0010_cuentabancaria_contrato_mancomunado_and_more'),
+        # Al unir con main: la rama de Restauración creó y luego borró otra FirmaContrato (0009 y 0014).
+        # Esta debe correr después del borrado, o Postgres diría que la tabla ya existe.
+        ('aprobacion', '0014_sin_firma_electronica'),
         ('registro', '0008_documento_nombre_largo'),
     ]
 

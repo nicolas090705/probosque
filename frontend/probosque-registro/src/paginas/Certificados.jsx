@@ -40,7 +40,10 @@ export default function Certificados() {
     return <p className="app-aviso app-aviso--suelto" role="status">Cargando certificados...</p>;
   }
 
-  const filas = beneficiariosDe(convocatorias, solicitudes).filter((f) => datos.cierres[f.id]?.resultado === "CONCLUIDO");
+  // RO RHF 8.2: Restauración no lleva certificado (el apoyo concluye con el cierre y el Padrón Único)
+  const concluidos = beneficiariosDe(convocatorias, solicitudes).filter((f) => datos.cierres[f.id]?.resultado === "CONCLUIDO");
+  const filas = concluidos.filter((f) => f.programa !== "restauracion");
+  const sinCertificado = concluidos.length - filas.length;
   const entregados = filas.filter((f) => datos.certificados[f.id]?.enviadoEl).length;
   const filaAbierta = filas.find((f) => f.id === abierta);
   const guardar = (certificado) =>
@@ -90,6 +93,13 @@ export default function Certificados() {
         Genera el certificado de cada persona que concluyó el programa, formalízalo con las firmas requeridas y
         entrégalo por correo dentro del plazo establecido.
       </p>
+      {sinCertificado > 0 && (
+        <p className="app-aviso" role="status">
+          {sinCertificado === 1 ? "1 expediente concluido" : `${sinCertificado} expedientes concluidos`} de Restauración
+          Hidrológico-Forestal no aparece{sinCertificado === 1 ? "" : "n"} aquí: sus Reglas de Operación (8.2) dan el
+          apoyo por concluido con el cierre del expediente y su envío al Padrón Único, sin certificado de graduación.
+        </p>
+      )}
 
       {error && <p className="app-aviso app-aviso--alerta" role="alert">{error}</p>}
       {aviso && <p className="app-aviso" role="status">{aviso}</p>}

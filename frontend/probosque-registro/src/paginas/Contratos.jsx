@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import DocumentoOficial from "../componentes/DocumentoOficial";
 import { nombrePrograma } from "../datos/catalogos";
@@ -14,7 +14,8 @@ import {
 } from "../utilidades/contratos";
 import { contratoDe } from "../utilidades/documentos";
 import { descargarPdf } from "../utilidades/pdf";
-import { fechaLarga, pesos } from "../utilidades/reglas";
+import { fechaLarga, hoyISO, pesos } from "../utilidades/reglas";
+import { avisoPtrfi, documentoPtrfi } from "../utilidades/restauracion";
 import { RESULTADO_FINAL, resultadosDe, superficieSolicitada } from "../utilidades/resultados";
 import "./Listados.css"; // misma tabla que los listados del Comité
 import "./Contratos.css";
@@ -27,11 +28,32 @@ const Etiqueta = ({ contrato }) => {
 // Un contrato: la Unidad Jurídica captura la superficie aprobada y el fundamento legal,
 // genera el contrato con la plantilla, lo revisa en pantalla y lo valida.
 function EditorContrato({ resultado, solicitud, convocatoria, guardado, onGenerar, onValidar, onVolver }) {
+  const { superficieVerificada } = useAlmacen();
   const solicitada = superficieSolicitada(solicitud);
   const [datos, setDatos] = useState({
     superficie: guardado?.superficie ?? (solicitada ?? ""),
     fundamento: guardado?.fundamento ?? fundamentoPorOmision(resultado.programa, resultado.ejercicio),
   });
+  // RHF (RO 8.1.7 g): el contrato asienta la superficie verificada en campo por la Delegación, no la solicitada.
+  // Se propone esa cifra mientras Jurídica no haya escrito otra ni haya un contrato guardado.
+  const rhf = resultado.programa === "restauracion";
+  const [verificada, setVerificada] = useState(null);
+  useEffect(() => {
+    if (!rhf) return undefined;
+    let vigente = true;
+    superficieVerificada(solicitud.id)
+      .then((ha) => {
+        if (!vigente || !ha) return;
+        setVerificada(ha);
+        setDatos((antes) =>
+          guardado || String(antes.superficie) !== String(solicitada ?? "") ? antes : { ...antes, superficie: ha }
+        );
+      })
+      .catch(() => {}); // sin diagnóstico se queda la superficie solicitada y Django explica lo que falte
+    return () => {
+      vigente = false;
+    };
+  }, [rhf, solicitud.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [errores, setErrores] = useState({});
   const [aviso, setAviso] = useState("");
   const [descargando, setDescargando] = useState(false);
@@ -134,7 +156,27 @@ function EditorContrato({ resultado, solicitud, convocatoria, guardado, onGenera
           <dd>{resultado.monto > 0 ? pesos(resultado.monto) : "Apoyo en especie (solo planta)"}</dd>
           <dt>Superficie solicitada</dt>
           <dd>{solicitada ? `${solicitada} ha` : "No capturada en la solicitud"}</dd>
+          {verificada !== null && (
+            <>
+              <dt>Superficie verificada en campo</dt>
+              <dd>{verificada} ha (la que se asienta en el contrato, RO RHF 8.1.7 g)</dd>
+            </>
+          )}
         </dl>
+
+        {/* RO RHF 8.1.1.2: con la superficie de Restauración Forestal Integral ajustada, el contrato se elabora con
+            el PTRFI actualizado que entrega la persona beneficiaria */}
+        {solicitud.ptrfiActualizado && (
+          <p className={`app-aviso ${solicitud.ptrfiActualizado.entregado ? "" : "app-aviso--alerta"}`} role="status">
+            {avisoPtrfi(solicitud.ptrfiActualizado, hoyISO())}
+            {documentoPtrfi(solicitud) && (
+              <>
+                {" "}
+                <a href={documentoPtrfi(solicitud).url} target="_blank" rel="noreferrer">Abrir el PTRFI actualizado</a>
+              </>
+            )}
+          </p>
+        )}
 
         {validado ? (
           <p className="app-aviso" role="status">
