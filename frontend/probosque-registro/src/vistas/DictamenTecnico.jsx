@@ -1,14 +1,19 @@
 import { useRef, useState } from "react";
 import MapaPredio from "../componentes/MapaPredio";
 import MedirArea from "../componentes/MedirArea";
+import { fechaLarga } from "../utilidades/reglas";
 import { mostrarEnCelular } from "../utilidades/pantalla";
 import { GrupoExpedientes } from "./RecepcionSolicitudes";
 import "./PanelSolicitudes.css";
 import "./DictamenTecnico.css";
 
-// HU-2.3-01 · Emisión del dictamen técnico (Área Técnica del Programa). Por ahora solo Manejo Forestal Sustentable.
-// RO MFS 8.1.1.3 inciso a): se revisa el polígono (superficie total y arbolada, superficie mínima,
-// sobreposiciones con otros predios) y se califica con la tabla de criterios (Sí / No = puntos).
+// HU-2.3-01 · Emisión del dictamen técnico (Área Técnica del Programa).
+// Manejo Forestal Sustentable · RO MFS 8.1.1.3 inciso a): se revisa el polígono (superficie total y arbolada,
+// superficie mínima, sobreposiciones) y se califica con la tabla de criterios (Sí / No = puntos).
+// Restauración Hidrológico-Forestal · RO RHF 8.1.1.1 y 8.1.2: parte del Diagnóstico Técnico de la visita de campo
+// (HU-2.2-01). Las tablas no dan puntos: "obligatoria" = con un No ya no puede ser favorable;
+// "prioridad" = criterios de preferencia (8.1.2): el Comité los ve en el listado, pero el orden va por fecha de
+// registro (8.1.2 n, punto 7) y un predio de dependencia pública (criterio m en "No") queda al final.
 //
 // Props:
 //   solicitudes → pendientes de dictamen técnico     emitidos → ya tienen dictamen técnico
@@ -19,7 +24,19 @@ import "./DictamenTecnico.css";
 
 // Puntos de una tabla con las respuestas actuales (la misma cuenta que hace Django; la de Django es la que vale)
 function puntosDeTabla(tabla, respuestas) {
+  if (tabla.tipo === "prioridad") {
+    // RHF: porcentaje de criterios de priorización cumplidos (todos pesan igual; las RO no les dan puntos)
+    const cumplidos = tabla.criterios.filter((c) => respuestas[c.numero] === true).length;
+    return tabla.criterios.length ? Math.round((cumplidos * 10000) / tabla.criterios.length) / 100 : 0;
+  }
   return tabla.criterios.reduce((suma, c) => suma + (respuestas[c.numero] ? c.si : c.no), 0);
+}
+
+// Criterios obligatorios contestados "No": cada uno basta para que el dictamen solo pueda ser desfavorable
+export function obligatoriosIncumplidos(tablas, respuestas) {
+  return tablas
+    .filter((t) => t.tipo === "obligatoria")
+    .flatMap((t) => t.criterios.filter((c) => respuestas[t.clave]?.[c.numero] === false).map((c) => `${c.numero}) ${c.texto}`));
 }
 
 // Respuestas iniciales: lo automático (PostGIS) y lo sugerido por el formulario; lo demás sin contestar
@@ -34,6 +51,9 @@ function respuestasIniciales(tablas) {
   }
   return respuestas;
 }
+
+const porcentaje = (valor) => (valor === null || valor === undefined ? "—" : `${Number(valor)}%`);
+const ZONA = { TEMPLADA: "Templada", CALIDA: "Cálida" };
 
 const hectareas = (valor) =>
   valor === null || valor === undefined ? "—" : `${Number(valor).toLocaleString("es-MX", { maximumFractionDigits: 2 })} ha`;
@@ -80,7 +100,10 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
     0
   );
   const puntosPorTabla = tablas.map((t) => puntosDeTabla(t, respuestas[t.clave] ?? {}));
-  const puntaje = puntosPorTabla.length ? puntosPorTabla.reduce((a, b) => a + b, 0) / puntosPorTabla.length : null;
+  const conPuntos = tablas.map((t, i) => [t, puntosPorTabla[i]]).filter(([t]) => t.tipo !== "obligatoria");
+  const puntaje = conPuntos.length ? conPuntos.reduce((a, [, p]) => a + p, 0) / conPuntos.length : null;
+  const esRhf = evaluacion?.programa === "restauracion";
+  const incumplidos = obligatoriosIncumplidos(tablas, respuestas);
 
   const numeroArbolada = arbolada === "" ? null : Number(arbolada);
   const faltaArbolada = evaluacion?.pide_superficie_arbolada && numeroArbolada === null;
@@ -89,7 +112,7 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
     numeroArbolada !== null && evaluacion?.superficie_minima != null && numeroArbolada <= Number(evaluacion.superficie_minima);
 
   const completo = evaluacion && sinContestar === 0 && !faltaArbolada && !arboladaMayor;
-  const puedeFavorable = completo && !debajoDelMinimo;
+  const puedeFavorable = completo && !debajoDelMinimo && incumplidos.length === 0;
   const puedeDesfavorable = evaluacion && observaciones.trim() && !arboladaMayor;
 
   const emitir = async (favorable) => {
@@ -112,8 +135,9 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
       <header className="ps-encabezado">
         <h1 className="ps-titulo">Dictamen técnico</h1>
         <p className="ps-entrada">
-          Revisa el polígono de cada solicitud de Manejo Forestal Sustentable, califícala con los criterios de las
-          Reglas de Operación (num. 8.1.1.3) y emite la opinión técnica sobre su procedencia.
+          Revisa el polígono de cada solicitud, califícala con los criterios de las Reglas de Operación (Manejo
+          Forestal Sustentable num. 8.1.1.3; Restauración Hidrológico-Forestal num. 8.1.1.1 y 8.1.2, a partir del
+          Diagnóstico Técnico de la visita de campo) y emite la opinión técnica sobre su procedencia.
         </p>
       </header>
 
@@ -169,7 +193,7 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
                 <MedirArea
                   poligono={seleccionada.poligono}
                   medir={(area) => medirArea(seleccionada.id, area)}
-                  onUsar={(ha) => setArbolada(String(Number(ha)))}
+                  onUsar={esRhf ? undefined : (ha) => setArbolada(String(Number(ha)))} // superficie arbolada: solo MFS
                   onArea={setAreaTrazada}
                 />
               ) : (
@@ -198,9 +222,11 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
                   </p>
                   {seleccionada.dictamenTecnico.puntaje !== null && (
                     <p className="dt-puntaje-grande">
-                      {seleccionada.dictamenTecnico.puntaje} <span>de 100 puntos</span>
+                      {seleccionada.dictamenTecnico.puntaje}{" "}
+                      <span>{seleccionada.esRhf ? "% de los criterios de preferencia (RO 8.1.2)" : "de 100 puntos"}</span>
                     </p>
                   )}
+                  {seleccionada.enlaces}
                   {seleccionada.faltaJuridico && (
                     <p className="ps-plazo">Falta el dictamen jurídico para que la solicitud sea factible.</p>
                   )}
@@ -209,7 +235,46 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
 
               {pendiente && !evaluacion && !error && <p className="ps-vacio">Calculando la superficie y las sobreposiciones…</p>}
 
-              {pendiente && evaluacion && (
+              {/* RHF sin visita de campo: no hay con qué dictaminar. Se dice quién sigue (no es un callejón sin salida). */}
+              {pendiente && evaluacion?.falta && <p className="ps-plazo" role="status">{evaluacion.falta}</p>}
+
+              {pendiente && esRhf && evaluacion.diagnostico && (
+                <>
+                  <h3 className="ps-subtitulo">Diagnóstico Técnico de la visita de campo</h3>
+                  <dl className="ps-datos">
+                    <div className="dt-dato"><dt>Visita</dt><dd>{fechaLarga(evaluacion.diagnostico.fecha_visita)} · {evaluacion.diagnostico.tecnico}</dd></div>
+                    <div className="dt-dato"><dt>Zona climática</dt><dd>{ZONA[evaluacion.diagnostico.zona_climatica]}</dd></div>
+                    <div className="dt-dato"><dt>Tipo de vegetación</dt><dd>{evaluacion.diagnostico.tipo_vegetacion}</dd></div>
+                    <div className="dt-dato"><dt>Cobertura arbórea</dt><dd>{porcentaje(evaluacion.diagnostico.cobertura_arborea)}</dd></div>
+                    {evaluacion.diagnostico.sobrevivencia !== null && (
+                      <div className="dt-dato"><dt>Sobrevivencia (Preservación)</dt><dd>{porcentaje(evaluacion.diagnostico.sobrevivencia)}</dd></div>
+                    )}
+                    {evaluacion.diagnostico.superficies.map((x) => (
+                      <div key={x.concepto} className="dt-dato"><dt>{x.nombre} (verificada)</dt><dd>{hectareas(x.hectareas)}</dd></div>
+                    ))}
+                    {evaluacion.apoyo && (
+                      <div className="dt-dato">
+                        <dt>Apoyo con la superficie verificada</dt>
+                        <dd>${Number(evaluacion.apoyo.total).toLocaleString("es-MX", { minimumFractionDigits: 2 })}</dd>
+                      </div>
+                    )}
+                    <div className="dt-dato">
+                      <dt>Resultado de campo</dt>
+                      <dd className={evaluacion.diagnostico.resultado === "FACTIBLE" ? "" : "dt-alerta"}>
+                        {evaluacion.diagnostico.resultado === "FACTIBLE" ? "Factible" : "No factible"}
+                      </dd>
+                    </div>
+                  </dl>
+                  {evaluacion.diagnostico.motivos?.length > 0 && (
+                    <ul className="dt-motivos">
+                      {evaluacion.diagnostico.motivos.map((m) => <li key={m}>{m}</li>)}
+                    </ul>
+                  )}
+                  {seleccionada.enlaces}
+                </>
+              )}
+
+              {pendiente && evaluacion && !evaluacion.falta && (
                 <>
                   <h3 className="ps-subtitulo">Análisis del polígono</h3>
                   <dl className="ps-datos">
@@ -233,7 +298,7 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
                     </div>
                   </dl>
 
-                  <div className="dt-campo">
+                  {!esRhf && <div className="dt-campo">
                     <label htmlFor="dt-arbolada">
                       Superficie arbolada (ha){evaluacion.pide_superficie_arbolada ? "" : " · opcional"}
                     </label>
@@ -256,13 +321,15 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
                     {debajoDelMinimo && (
                       <p className="dt-error">Por debajo del mínimo: el dictamen solo puede ser desfavorable.</p>
                     )}
-                  </div>
+                  </div>}
 
                   {tablas.map((tabla, i) => (
                     <fieldset key={tabla.clave} className="dt-tabla">
                       <legend>
                         {tabla.titulo}
-                        <span className="dt-subtotal">{puntosPorTabla[i]} / 100</span>
+                        {tabla.tipo !== "obligatoria" && (
+                          <span className="dt-subtotal">{puntosPorTabla[i]}{tabla.tipo === "prioridad" ? "%" : " / 100"}</span>
+                        )}
                       </legend>
                       <ol className="dt-criterios">
                         {tabla.criterios.map((c) => {
@@ -273,8 +340,9 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
                               <span className="dt-numero">{c.numero}</span>
                               <span className="dt-texto">
                                 {c.texto}
-                                {c.automatico && <span className="dt-marca">Calculado con el polígono</span>}
+                                {c.automatico && <span className="dt-marca">{c.origen ?? "Calculado con el polígono"}</span>}
                                 {c.sugerido && !c.automatico && <span className="dt-marca">Lo marcó en el formulario</span>}
+                                {!c.automatico && c.origen && <span className="dt-marca dt-marca--gris">{c.origen}</span>}
                               </span>
                               <span className="dt-opciones" role="radiogroup" aria-label={`Criterio ${c.numero}`}>
                                 {[true, false].map((opcion) => (
@@ -286,7 +354,7 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
                                       disabled={c.automatico}
                                       onChange={() => contestar(tabla.clave, c.numero, opcion)}
                                     />
-                                    {opcion ? "Sí" : "No"} <small>{opcion ? c.si : c.no} pts</small>
+                                    {opcion ? "Sí" : "No"} {!tabla.tipo && <small>{opcion ? c.si : c.no} pts</small>}
                                   </label>
                                 ))}
                               </span>
@@ -298,10 +366,17 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
                   ))}
 
                   <p className="dt-total" aria-live="polite">
-                    Puntaje: <strong>{puntaje === null ? "—" : puntaje.toFixed(2)}</strong> de 100
-                    {tablas.length > 1 && " (promedio de las tablas)"}
+                    {esRhf ? "Criterios de preferencia" : "Puntaje"}: <strong>{puntaje === null ? "—" : puntaje.toFixed(2)}</strong>
+                    {esRhf ? "% cumplidos (el Comité los consulta; el listado va por fecha de registro, RO 8.1.2 n)" : " de 100"}
+                    {!esRhf && tablas.length > 1 && " (promedio de las tablas)"}
                     {sinContestar > 0 && <span> · faltan {sinContestar} criterio(s) por contestar</span>}
                   </p>
+                  {incumplidos.length > 0 && (
+                    <div className="dt-error" role="status">
+                      No cumple criterios obligatorios; el dictamen solo puede ser desfavorable (RO 8.1.1.1):
+                      <ul className="dt-motivos">{incumplidos.map((m) => <li key={m}>{m}</li>)}</ul>
+                    </div>
+                  )}
                 </>
               )}
               {error && <p className="dt-error" role="alert">{error}</p>}
@@ -309,7 +384,7 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
           )}
         </div>
 
-        {pendiente && evaluacion && (
+        {pendiente && evaluacion && !evaluacion.falta && (
           <>
             <div className="dt-observaciones">
               <label htmlFor="dt-observaciones">Opinión técnica (obligatoria si es desfavorable)</label>

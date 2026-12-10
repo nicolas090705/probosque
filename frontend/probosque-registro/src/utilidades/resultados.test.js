@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filtrarResultados, RESULTADO_FINAL, resultadosDe, superficieSolicitada } from "./resultados";
+import { diferenciaSuperficie, filtrarResultados, RESULTADO_FINAL, resultadosDe, superficieSolicitada } from "./resultados";
 
 const convocatorias = [
   { id: 1, programa: "plantaciones", fechaApertura: "2026-01-10" },
@@ -57,5 +57,21 @@ describe("superficieSolicitada", () => {
     expect(superficieSolicitada({ superficie: "12.5", superficieTotal: "30" })).toBe(12.5);
     expect(superficieSolicitada({ superficieTotal: "30" })).toBe(30);
     expect(superficieSolicitada({ nombres: "Ana" })).toBeNull();
+  });
+});
+
+describe("diferencia entre el polígono y la superficie declarada", () => {
+  it("avisa cuando el polígono no cuadra con lo declarado (110 ha contra 4 ha)", () => {
+    const d = diferenciaSuperficie({ superficieTotal: "110", superficiePoligono: 4.1 });
+    expect(d.fuera).toBe(true);
+    expect(d.porcentaje).toBe(96);
+    expect(d.texto).toContain("4.1 ha");
+  });
+  it("un polígono más grande que lo pedido es normal (todo el predio, se pide una parte)", () => {
+    expect(diferenciaSuperficie({ superficieTotal: "6", superficiePoligono: 48.7 }).fuera).toBe(false);
+  });
+  it("dentro de la tolerancia no hay alerta; sin polígono no hay comparación", () => {
+    expect(diferenciaSuperficie({ superficieTotal: "10", superficiePoligono: 9 }).fuera).toBe(false);
+    expect(diferenciaSuperficie({ superficieTotal: "10" })).toBeNull();
   });
 });

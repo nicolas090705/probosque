@@ -4,6 +4,7 @@ import { ESTADOS, ESTADO_CORTO, ETIQUETA_ESTADO, TONO_ESTADO, nombrePrograma } f
 import { campoVisible, camposDeConvocatoria, etiquetaCompleta, formatearRespuesta } from "../datos/camposFormulario";
 import ZonaArchivo from "../componentes/ZonaArchivo";
 import DatosBancarios from "../componentes/DatosBancarios";
+import PtrfiActualizado from "../componentes/PtrfiActualizado";
 import ReportesCumplimiento from "../componentes/ReportesCumplimiento";
 import RequerimientoReintegro from "../componentes/RequerimientoReintegro";
 import { estaFormalizada } from "../utilidades/seguimiento";
@@ -339,6 +340,10 @@ export default function Estatus() {
               <>
                 {/* HU-4.2-02: si la Unidad Jurídica le requirió un reintegro, aquí ve el importe y la cuenta de PROBOSQUE */}
                 {formalizada && esSuCuenta && <RequerimientoReintegro />}
+                {/* RO RHF 8.1.1.2: Restauración Forestal Integral con superficie ajustada → PTRFI actualizado */}
+                {esBeneficiaria && !formalizada && esSuCuenta && solicitud.ptrfiActualizado && (
+                  <PtrfiActualizado solicitud={solicitud} />
+                )}
                 <DetalleSolicitud
                   solicitud={solicitud}
                   onReenviar={(id, archivos) => reenviarDocumentacion(id, archivos, usuario.correo)}

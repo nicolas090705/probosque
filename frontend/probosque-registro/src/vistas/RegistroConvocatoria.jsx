@@ -2,6 +2,7 @@ import { Fragment, useState } from "react";
 import { CONCEPTOS } from "../datos/catalogos";
 import { campoObligatorio, campoVisible } from "../datos/camposFormulario";
 import ZonaArchivo from "../componentes/ZonaArchivo";
+import { aplicarMascara, errorDeMascara, mascaraDe, MASCARAS } from "../utilidades/mascaras";
 import { calcularApoyo, fechaLarga, hoyISO, pesos, validarSuperficie } from "../utilidades/reglas";
 import "./RegistroConvocatoria.css";
 
@@ -80,7 +81,12 @@ export default function RegistroConvocatoria({
   );
   // Reglas propias de un campo (p. ej. predios del grupo FSC): { idCampo: mensaje }
   const erroresCampo = Object.fromEntries(
-    camposVisibles.map((campo) => [campo.id, campo.validar?.(respuestas) ?? ""]).filter(([, error]) => error)
+    camposVisibles
+      .map((campo) => [
+        campo.id,
+        campo.validar?.(respuestas) || errorDeMascara(mascaraDe(campo), respuestas[campo.id]),
+      ])
+      .filter(([, error]) => error)
   );
   const completo =
     faltantes.length === 0 && !errorSuperficie && !errorPredio && Object.keys(erroresCampo).length === 0;
@@ -217,15 +223,18 @@ export default function RegistroConvocatoria({
                 step={campo.tipo === "number" ? "any" : undefined}
                 maxLength={campo.maxLength}
                 pattern={campo.pattern}
+                // Máscara: limpia lo que se teclea (teléfono solo dígitos, nombres sin números…)
+                inputMode={MASCARAS[mascaraDe(campo)]?.inputMode}
+                placeholder={campo.calcular ? "Elige primero el municipio" : MASCARAS[mascaraDe(campo)]?.placeholder}
                 value={valor}
                 // Calculados (delegación) y fijos (correo de la cuenta): se ven, pero no se editan
                 readOnly={Boolean(campo.calcular) || campo.id in fijos}
-                placeholder={campo.calcular ? "Elige primero el municipio" : undefined}
                 aria-invalid={
                   (campo.id === "superficie" && Boolean(errorSuperficie)) ||
-                  (campo.id === "Nombre_predio" && Boolean(errorPredio))
+                  (campo.id === "Nombre_predio" && Boolean(errorPredio)) ||
+                  Boolean(erroresCampo[campo.id])
                 }
-                onChange={(e) => actualizarRespuesta(campo.id, e.target.value)}
+                onChange={(e) => actualizarRespuesta(campo.id, aplicarMascara(mascaraDe(campo), e.target.value))}
               />
             )}
             {campo.id === "superficie" && errorSuperficie && <small className="rc-error">{errorSuperficie}</small>}

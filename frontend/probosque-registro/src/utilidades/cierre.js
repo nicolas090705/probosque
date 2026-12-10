@@ -16,20 +16,69 @@ export function resultadoDe(compromisos) {
   return compromisos.every((c) => c.cumplido) ? "CUMPLE" : "NO_CUMPLE";
 }
 
-// Devuelve { campo: mensaje }; vacío = todo bien. firmadoEl: firma del contrato · hoy: "AAAA-MM-DD"
-export function validarVerificacion({ fecha, compromisos, observaciones, firmante, cargo, acta }, { firmadoEl, hoy }) {
+// Devuelve { campo: mensaje }; vacío = todo bien. firmadoEl: firma del contrato · hoy: "AAAA-MM-DD".
+// Restauración manda además superficieTrabajada y resultado (sale de calculoRhf) y, en el contexto, la
+// superficieAsignada del contrato.
+export function validarVerificacion(
+  { fecha, compromisos, observaciones, firmante, cargo, acta, superficieTrabajada, resultado },
+  { firmadoEl, hoy, superficieAsignada }
+) {
   const errores = {};
   if (!fecha) errores.fecha = "Captura la fecha de la visita de campo.";
   else if (fecha > hoy) errores.fecha = "La fecha de la visita no puede ser posterior a hoy.";
   else if (firmadoEl && fecha < firmadoEl) errores.fecha = "La visita no puede ser anterior a la firma del contrato.";
+  if (superficieAsignada !== undefined && superficieAsignada !== null) {
+    const hectareas = Number(superficieTrabajada);
+    if (superficieTrabajada === "" || superficieTrabajada === null || superficieTrabajada === undefined) {
+      errores.superficieTrabajada = "Captura las hectáreas trabajadas que se midieron en campo.";
+    } else if (!(hectareas >= 0)) errores.superficieTrabajada = "Las hectáreas no pueden ser negativas.";
+    else if (hectareas > Number(superficieAsignada)) {
+      errores.superficieTrabajada = `No puede pasar de la superficie asignada (${superficieAsignada} ha): lo trabajado fuera de los polígonos dictaminados no cuenta.`;
+    }
+  }
   if (compromisos.some((c) => c.cumplido === null)) errores.compromisos = "Marca si se cumplió cada compromiso.";
-  else if (resultadoDe(compromisos) === "NO_CUMPLE" && !String(observaciones ?? "").trim()) {
-    errores.observaciones = "Explica qué compromisos no se cumplieron.";
+  else if ((resultado || resultadoDe(compromisos)) === "NO_CUMPLE" && !String(observaciones ?? "").trim()) {
+    errores.observaciones = "Explica qué compromisos no se cumplieron o qué superficie faltó.";
   }
   if (!String(firmante ?? "").trim()) errores.firmante = "Escribe el nombre de quien firma.";
   if (!String(cargo ?? "").trim()) errores.cargo = "Escribe el cargo de quien firma.";
   if (acta && extension(acta) !== "pdf") errores.acta = "El acta de la visita debe ser un PDF.";
   return errores;
+}
+
+// ---------- Restauración Hidrológico-Forestal (RO RHF 7.2, 8.1.9 c y 10.1 u) ----------
+// La guía de Django trae los compromisos, la superficie asignada, el apoyo y la primera ministración. Aquí se repite
+// la cuenta para mostrar el porcentaje y el ajuste antes de firmar; Django la vuelve a hacer al guardar.
+export const PORCENTAJE_MINIMO_RHF = 70;
+
+const centavos = (n) => Math.round(n * 100) / 100;
+
+// → { porcentaje, alcanza, montoFinal, segunda, resultado } · null si la superficie falta o no es válida.
+// alcanza: 70% o más (con menos no hay ajuste: procede el reintegro). resultado "" = faltan compromisos.
+export function calculoRhf({ superficieTrabajada, compromisos }, guia) {
+  const trabajada = Number(superficieTrabajada);
+  const asignada = Number(guia?.superficieAsignada);
+  if (superficieTrabajada === "" || superficieTrabajada === null || superficieTrabajada === undefined) return null;
+  if (!(trabajada >= 0) || !(asignada > 0) || trabajada > asignada) return null;
+  const porcentaje = Math.min(100, centavos((trabajada * 100) / asignada));
+  const alcanza = porcentaje >= PORCENTAJE_MINIMO_RHF;
+  const revisados = compromisos.every((c) => c.cumplido !== null);
+  const cumplidos = compromisos.every((c) => c.cumplido === true);
+  const montoFinal = cumplidos && alcanza ? centavos((Number(guia.montoAprobado) * porcentaje) / 100) : null;
+  return {
+    porcentaje,
+    alcanza,
+    montoFinal,
+    segunda: montoFinal === null ? 0 : Math.max(0, centavos(montoFinal - Number(guia.primeraMinistracion))),
+    resultado: !revisados ? "" : cumplidos && alcanza ? "CUMPLE" : "NO_CUMPLE",
+  };
+}
+
+// El mismo texto que pone Django en resultado_texto
+export function resultadoTextoRhf(calculo) {
+  if (!calculo?.resultado) return "";
+  if (calculo.resultado === "NO_CUMPLE") return `No cumple (${calculo.porcentaje}% de la superficie): procede reintegro`;
+  return calculo.porcentaje < 100 ? `Cumple con ajuste (${calculo.porcentaje}% de la superficie)` : "Cumple sus compromisos";
 }
 
 // "3f9a…c21b": el sello completo es largo; en pantalla se muestran el principio y el final

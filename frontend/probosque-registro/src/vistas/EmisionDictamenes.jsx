@@ -5,17 +5,24 @@ import RevisionDocumento, { hayIncorrectos, resumenIncorrectos } from "../compon
 import { delegacionDelPredio } from "../datos/delegacionesForestales";
 import { GrupoExpedientes } from "./RecepcionSolicitudes";
 import "./PanelSolicitudes.css";
+import "./DictamenTecnico.css";
 
 // HU-2.4-01 · Emisión de dictamen jurídico (Unidad Jurídica)
 // Cada solicitud: { id, folio, nombre, programa, etiquetaEstado, tono, estadoLargo, plazo: "texto",
 //                   documentos: [{ id, nombre, url }], pie: enlace al dictamen en PDF (solo emitidos) }
 //   solicitudes → en dictamen (se puede emitir)      emitidos → ya dictaminadas, favorables o no
-export default function EmisionDictamenes({ solicitudes = [], emitidos = [], onFavorable, onDesfavorable }) {
+//   cargarEvaluacion(id) → promesa con { bloqueo, tablas }: la lista de requisitos legales del programa.
+//     Restauración (RO RHF 8.1.1.2 y 8.1.1.1) la tiene; los demás programas regresan tablas vacías.
+//   onFavorable / onDesfavorable(id, fundamento, evaluacion)
+export default function EmisionDictamenes({ solicitudes = [], emitidos = [], cargarEvaluacion, onFavorable, onDesfavorable }) {
   const [seleccionadaId, setSeleccionadaId] = useState(null);
   const [documentoPrevisualizadoId, setDocumentoPrevisualizadoId] = useState(null);
   const [observaciones, setObservaciones] = useState(""); // fundamento del dictamen
   // Checklist por documento: { [docId]: { estado: "correcto" | "incorrecto", observaciones } }
   const [revision, setRevision] = useState({});
+  const [lista, setLista] = useState(null); // { bloqueo, tablas } de /dictamenes/evaluacion-juridica/
+  const [respuestas, setRespuestas] = useState({}); // { JURIDICA: { e: true, g: false } }
+  const [errorLista, setErrorLista] = useState("");
   const seleccionada = [...solicitudes, ...emitidos].find((s) => s.id === seleccionadaId);
   const seleccionadaPendiente = solicitudes.some((s) => s.id === seleccionadaId);
   // Delegación donde cae el polígono (null si no hay polígono o cae fuera del Edomex)
@@ -24,21 +31,54 @@ export default function EmisionDictamenes({ solicitudes = [], emitidos = [], onF
   const otraDelegacion =
     delegacionMapa && seleccionada?.delegacion && delegacionMapa !== seleccionada.delegacion;
 
-  // Fundamento que se guarda: lo que escribió el jurídico + los documentos incorrectos con sus observaciones
+  // Lista de requisitos legales (solo Restauración): sin contestar y contestados "No"
+  const tablas = lista?.tablas ?? [];
+  const sinContestar = tablas.flatMap((t) => t.criterios.filter((c) => typeof respuestas[t.clave]?.[c.numero] !== "boolean"));
+  const noCumple = tablas.flatMap((t) =>
+    t.criterios.filter((c) => respuestas[t.clave]?.[c.numero] === false).map((c) => `${c.numero}) ${c.texto}`)
+  );
+  const listaLista = seleccionadaPendiente && lista !== null && sinContestar.length === 0;
+
+  // Fundamento que se guarda: lo que escribió el jurídico + los documentos incorrectos + los requisitos no cumplidos
   const incorrectos = resumenIncorrectos(seleccionada?.documentos, revision);
-  const fundamento = [observaciones.trim(), incorrectos && `Documentos incorrectos:\n${incorrectos}`]
+  const fundamento = [
+    observaciones.trim(),
+    incorrectos && `Documentos incorrectos:\n${incorrectos}`,
+    noCumple.length > 0 && `Requisitos legales no cumplidos:\n${noCumple.join("\n")}`,
+  ]
     .filter(Boolean)
     .join("\n\n");
 
   const detalleRef = useRef(null); // para bajar al detalle en el celular
 
-  const elegir = (id) => {
+  const elegir = async (id) => {
     setSeleccionadaId(id);
     setDocumentoPrevisualizadoId(null);
     setObservaciones("");
     setRevision({});
+    setLista(null);
+    setRespuestas({});
+    setErrorLista("");
     mostrarEnCelular(detalleRef); // en pantallas angostas el detalle queda abajo de la lista
+    if (!solicitudes.some((s) => s.id === id) || !cargarEvaluacion) return;
+    try {
+      const datos = await cargarEvaluacion(id);
+      // Lo que contesta el sistema (inciso f: listado de incumplidos / reintegros) ya viene marcado
+      const iniciales = {};
+      for (const t of datos.tablas) {
+        iniciales[t.clave] = {};
+        for (const c of t.criterios) if (c.automatico) iniciales[t.clave][c.numero] = c.valor;
+      }
+      setRespuestas(iniciales);
+      setLista(datos);
+    } catch (e) {
+      setErrorLista(e.message);
+      setLista({ tablas: [] });
+    }
   };
+
+  const contestar = (clave, numero, valor) =>
+    setRespuestas((actual) => ({ ...actual, [clave]: { ...actual[clave], [numero]: valor } }));
 
   const grupo = { seleccionadaId, onElegir: elegir };
 
@@ -137,6 +177,57 @@ export default function EmisionDictamenes({ solicitudes = [], emitidos = [], onF
                   </li>
                 ))}
               </ul>
+
+              {/* Restauración: requisitos legales que la Unidad Jurídica contesta uno por uno */}
+              {seleccionadaPendiente && lista?.bloqueo && (
+                <p className="dt-error" role="status">
+                  Bloqueo vigente: {lista.bloqueo}. Mientras no se reintegre el recurso, el requisito del Listado de
+                  Incumplidos queda en "No" y el dictamen solo puede ser desfavorable (RO 8.1.1.1 f y p).
+                </p>
+              )}
+              {seleccionadaPendiente && tablas.map((tabla) => (
+                <fieldset key={tabla.clave} className="dt-tabla">
+                  <legend>{tabla.titulo}</legend>
+                  <ol className="dt-criterios">
+                    {tabla.criterios.map((c) => {
+                      const valor = respuestas[tabla.clave]?.[c.numero];
+                      return (
+                        <li key={c.numero} className={`dt-criterio ${typeof valor !== "boolean" ? "dt-criterio--pendiente" : ""}`}>
+                          <span className="dt-numero">{c.numero}</span>
+                          <span className="dt-texto">
+                            {c.texto}
+                            <span className={`dt-marca ${c.automatico ? "" : "dt-marca--gris"}`}>{c.origen}</span>
+                          </span>
+                          <span className="dt-opciones" role="radiogroup" aria-label={`Requisito ${c.numero}`}>
+                            {[true, false].map((opcion) => (
+                              <label key={String(opcion)} className="dt-opcion">
+                                <input
+                                  type="radio"
+                                  name={`dj-${tabla.clave}-${c.numero}`}
+                                  checked={valor === opcion}
+                                  disabled={c.automatico}
+                                  onChange={() => contestar(tabla.clave, c.numero, opcion)}
+                                />
+                                {opcion ? "Sí" : "No"}
+                              </label>
+                            ))}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </fieldset>
+              ))}
+              {seleccionadaPendiente && tablas.length > 0 && (
+                <p className="dt-total" aria-live="polite">
+                  {sinContestar.length > 0
+                    ? `Faltan ${sinContestar.length} requisito(s) por contestar.`
+                    : noCumple.length > 0
+                      ? "No cumple un requisito legal obligatorio: el dictamen solo puede ser desfavorable."
+                      : "Cumple todos los requisitos legales."}
+                </p>
+              )}
+              {errorLista && <p className="dt-error" role="alert">{errorLista}</p>}
             </>
           ) : (
             <p className="ps-vacio">Elige una solicitud para ver su expediente.</p>
@@ -158,16 +249,17 @@ export default function EmisionDictamenes({ solicitudes = [], emitidos = [], onF
               <button
                 type="button"
                 className="ps-boton ps-boton--secundario"
-                disabled={!fundamento}
-                onClick={() => onDesfavorable?.(seleccionada.id, fundamento)}
+                disabled={!fundamento || !listaLista}
+                onClick={() => onDesfavorable?.(seleccionada.id, fundamento, respuestas)}
               >
                 Emitir desfavorable
               </button>
               <button
                 type="button"
                 className="ps-boton ps-boton--primario"
-                disabled={hayIncorrectos(revision)} // no puede ser favorable con documentos incorrectos
-                onClick={() => onFavorable?.(seleccionada.id, fundamento)}
+                // no puede ser favorable con documentos incorrectos ni con un requisito legal en "No"
+                disabled={hayIncorrectos(revision) || !listaLista || noCumple.length > 0}
+                onClick={() => onFavorable?.(seleccionada.id, fundamento, respuestas)}
               >
                 Emitir favorable
               </button>

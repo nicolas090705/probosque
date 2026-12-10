@@ -10,10 +10,12 @@ export const ROLES = {
   DELEGACION: "delegacion",
   TECNICO: "tecnico",
   JURIDICO: "juridico",
-  COMITE: "comite",
-  CAPITAN: "capitan", // Capitán del Comité: lo mismo que el Comité y además aprueba el listado definitivo
+  COMITE: "comite", // Instancia Ejecutora / Comité: listados, contratos, ministraciones y cierre
+  // Capitán del Comité: lo mismo que el Comité y además aprueba o reabre el listado definitivo.
+  // En las RO RHF (9.4.1) es la Presidencia del Comité.
+  CAPITAN: "capitan",
   VIVERO: "vivero", // HU-3.3-01 responsable de entrega de planta
-  SERVICIOS: "servicios", // HU-4.1-02 Departamento de Servicios Ambientales
+  SERVICIOS: "servicios", // HU-4.1-02: Área Responsable del Programa que genera la solicitud de pago (RO RHF 10.1 l y o)
   FINANZAS: "finanzas", // HU-4.1-03 Dirección de Administración, Finanzas y de Gestión Documental
 };
 
@@ -26,7 +28,7 @@ export const NOMBRE_ROL = {
   [ROLES.COMITE]: "Instancia Ejecutora / Comité",
   [ROLES.CAPITAN]: "Capitán del Comité de Admisión",
   [ROLES.VIVERO]: "Responsable de entrega de planta",
-  [ROLES.SERVICIOS]: "Departamento de Servicios Ambientales",
+  [ROLES.SERVICIOS]: "Área Responsable del Programa (solicitud de pago)",
   [ROLES.FINANZAS]: "Dirección de Administración y Finanzas",
 };
 
@@ -44,6 +46,16 @@ export const INICIO_DE_ROL = {
   [ROLES.FINANZAS]: "/pagos",
 };
 
+// Quién abre el expediente: todos los roles que agregan un dictamen, documento o evidencia al expediente,
+// más el Comité y su Capitán (lo autorizan) y Dirección General (supervisión). Queda fuera la persona
+// beneficiaria: ve lo suyo en "Mis solicitudes".
+// Qué carpetas abre cada rol dentro del expediente: utilidades/carpetas.js.
+export const ROLES_EXPEDIENTE = [
+  ROLES.DELEGACION, ROLES.TECNICO, ROLES.JURIDICO, ROLES.COMITE, ROLES.CAPITAN,
+  ROLES.DIRECCION, ROLES.VIVERO, ROLES.SERVICIOS, ROLES.FINANZAS,
+];
+export const puedeVerExpediente = (usuario) => Boolean(usuario && ROLES_EXPEDIENTE.includes(usuario.rol));
+
 // Secciones de la barra. "roles" vacío = la ve todo el mundo, con o sin sesión.
 export const SECCIONES = [
   { a: "/", texto: "Convocatorias", roles: [] },
@@ -51,9 +63,11 @@ export const SECCIONES = [
   { a: "/estatus", texto: "Mis solicitudes", roles: [ROLES.SOLICITANTE] },
   { a: "/publicar", texto: "Publicar", roles: [ROLES.DIRECCION] },
   { a: "/recepcion", texto: "Recepción", roles: [ROLES.DELEGACION] },
-  { a: "/dictamen-tecnico", texto: "Dictamen técnico", roles: [ROLES.TECNICO] }, // HU-2.3-01 (por ahora solo MFS)
+  { a: "/diagnostico", texto: "Visitas de campo", roles: [ROLES.DELEGACION] }, // HU-2.2-01 y RO RHF 10.1 c y f
+  { a: "/dictamen-tecnico", texto: "Dictamen técnico", roles: [ROLES.TECNICO] }, // HU-2.3-01 (MFS y RHF)
   { a: "/seguimiento", texto: "Seguimiento", roles: [ROLES.TECNICO] }, // HU-3.2-01 bitácora e inspecciones
   { a: "/dictamenes", texto: "Dictámenes", roles: [ROLES.JURIDICO] },
+  { a: "/lista-oficial", texto: "Lista oficial", roles: [], soloSinSesion: true }, // HU-2.6-01 pública
   { a: "/listados", texto: "Listados", roles: [ROLES.COMITE, ROLES.CAPITAN] },
   { a: "/resultados", texto: "Resultados", roles: [ROLES.COMITE, ROLES.CAPITAN, ROLES.JURIDICO] }, // HU-2.5-01 consulta
   { a: "/contratos", texto: "Contratos", roles: [ROLES.JURIDICO] }, // HU-2.7-01
@@ -65,6 +79,7 @@ export const SECCIONES = [
   { a: "/ministraciones", texto: "Ministraciones", roles: [ROLES.COMITE, ROLES.CAPITAN] }, // HU-4.1-01 esquema de pago
   { a: "/solicitudes-cheque", texto: "Solicitudes de cheque", roles: [ROLES.SERVICIOS] }, // HU-4.1-02 soportes
   { a: "/pagos", texto: "Pagos", roles: [ROLES.FINANZAS] }, // HU-4.1-03 cheque o depósito
+  { a: "/nomina", texto: "Nómina", roles: [ROLES.FINANZAS] }, // HU-4.1-03: Finanzas consulta las ministraciones
   { a: "/pagos-disponibles", texto: "Pagos disponibles", roles: [ROLES.DELEGACION] }, // HU-4.1-04 aviso
   { a: "/reintegros", texto: "Reintegros", roles: [ROLES.JURIDICO] }, // HU-4.2-01
   { a: "/sanciones", texto: "Sanciones y sustituciones", roles: [ROLES.COMITE, ROLES.CAPITAN] }, // N9 y N21 · RO 8.1.9 y 10.2
@@ -73,6 +88,7 @@ export const SECCIONES = [
   { a: "/cierre", texto: "Cierre", roles: [ROLES.COMITE, ROLES.CAPITAN] }, // HU-5.1-01 expediente e informe
   { a: "/padron", texto: "Padrón Único", roles: [ROLES.COMITE, ROLES.CAPITAN] }, // HU-5.3-01
   { a: "/certificados", texto: "Certificados", roles: [ROLES.COMITE, ROLES.CAPITAN] }, // HU-5.4-01 y HU-5.5-01
+  { a: "/expedientes", texto: "Expedientes", roles: ROLES_EXPEDIENTE }, // consulta del expediente completo
 ];
 
 export const seccionesDe = (usuario) =>
@@ -103,7 +119,7 @@ export const CUENTAS_DEMO = [
   { correo: "comite@probosque.test", nombre: "Comité de Admisión", rol: ROLES.COMITE },
   { correo: "capitan@probosque.test", nombre: "Capitán del Comité de Admisión", rol: ROLES.CAPITAN },
   { correo: "vivero@probosque.test", nombre: "Viveros de PROBOSQUE", rol: ROLES.VIVERO },
-  { correo: "servicios@probosque.test", nombre: "Departamento de Servicios Ambientales", rol: ROLES.SERVICIOS },
+  { correo: "servicios@probosque.test", nombre: "Área Responsable del Programa (solicitud de pago)", rol: ROLES.SERVICIOS },
   { correo: "finanzas@probosque.test", nombre: "Dirección de Administración y Finanzas", rol: ROLES.FINANZAS },
 ];
 

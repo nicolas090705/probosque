@@ -14,7 +14,7 @@ from django.db.models import Q, Sum
 from django.utils import timezone
 
 from aprobacion.models import CuentaBancaria, superficie_solicitada
-from registro.apoyos import PROGRAMA_MFS
+from registro.apoyos import PROGRAMA_MFS, PROGRAMA_RHF
 from registro.models import Solicitud
 from registro.validadores import clabe_valida
 from seguimiento.models import Inspeccion, Reporte, es_pdf, formalizacion_de
@@ -59,7 +59,18 @@ def esquemas_de(solicitud):
         hectareas = contrato.superficie if contrato else superficie_solicitada(solicitud)
         if hectareas is not None and hectareas <= 5:
             return [{'clave': 'UNICO', 'nombre': 'Pago único (5 ha o menos)', 'montos': [total]}]
-    return [{'clave': '70-30', 'nombre': 'Dos ministraciones (70% y 30%)', 'montos': _repartir(total, [70, 30])}]
+    montos = _repartir(total, [70, 30])
+    if clave == PROGRAMA_RHF:
+        # RO RHF 7.2: la segunda es el 30% "o en su caso la parte proporcional del porcentaje realizado". Si la
+        # Delegación ya verificó con ajuste (HU-5.2-01), el esquema nace ajustado; con 70% exacto no hay segunda.
+        from cierre.models import VerificacionFinal  # aquí adentro: cierre importa finanzas
+        verificacion = VerificacionFinal.objects.filter(solicitud=solicitud, resultado='CUMPLE',
+                                                        monto_final__isnull=False).first()
+        if verificacion is not None and verificacion.monto_final < total:
+            segunda = max(Decimal(0), verificacion.monto_final - montos[0])
+            return [{'clave': '70-30', 'nombre': f'70% y la parte proporcional de lo realizado ({float(verificacion.porcentaje):g}%)',
+                     'montos': [montos[0], segunda] if segunda > 0 else [montos[0]]}]
+    return [{'clave': '70-30', 'nombre': 'Dos ministraciones (70% y 30%)', 'montos': montos}]
 
 
 # ---------- HU-4.1-01 a HU-4.1-04 · Ministraciones ----------
@@ -67,7 +78,7 @@ def esquemas_de(solicitud):
 class Ministracion(models.Model):
     """Una entrega del apoyo económico. El Comité las crea todas juntas al asignar el esquema (HU-4.1-01);
     después cada una avanza sola:
-      PROGRAMADA  → Servicios Ambientales integra los soportes de la solicitud de cheque y la turna (HU-4.1-02)
+      PROGRAMADA  → el Área Responsable del Programa integra los soportes de la solicitud de cheque y la turna (HU-4.1-02)
       EN_TRAMITE  → Finanzas emite el cheque o el depósito y registra la operación (HU-4.1-03)
       PAGADA      → la Ventanilla avisa a la persona que su pago está disponible (HU-4.1-04, notificada_el)"""
 
@@ -87,7 +98,7 @@ class Ministracion(models.Model):
     monto = models.DecimalField(max_digits=12, decimal_places=2)
     estado = models.CharField(max_length=10, choices=Estado.choices, default=Estado.PROGRAMADA)
     asignada_el = models.DateField(default=timezone.localdate)
-    # HU-4.1-02: Servicios Ambientales turnó la solicitud de cheque con sus soportes a Finanzas
+    # HU-4.1-02: el Área Responsable del Programa turnó la solicitud de cheque con sus soportes a Finanzas
     turnada_el = models.DateField(null=True, blank=True)
     # HU-4.1-03: la operación que registra Finanzas
     forma_pago = models.CharField(max_length=15, choices=FormaPago.choices, blank=True)
@@ -139,7 +150,9 @@ class Ministracion(models.Model):
         if clave == PROGRAMA_PEG and not solicitud.reportes.filter(tipo=Reporte.Tipo.PERIODICO).exists():
             # RO PEG 7.2.1: el apoyo se entrega "previa entrega de reportes mensuales"
             motivos.append('La persona Guardabosque todavía no entrega reportes mensuales (RO PEG 7.2.1).')
-        if (self.es_ultima and self.numero > 1 and clave not in (PROGRAMA_PEG, PROGRAMA_MFS)
+        if self.es_ultima and self.numero > 1 and clave == PROGRAMA_RHF:
+            motivos += motivos_segunda_rhf(self)
+        elif (self.es_ultima and self.numero > 1 and clave not in (PROGRAMA_PEG, PROGRAMA_MFS)
                 and not solicitud.inspecciones.filter(obligacion=Inspeccion.Obligacion.FINAL,
                                                       resultado=Inspeccion.Resultado.CUMPLE).exists()):
             # La segunda (30%) se paga al concluir las actividades, con el Informe Final de Actividades revisado
@@ -180,6 +193,25 @@ class Ministracion(models.Model):
             raise ValidationError(errores)
 
 
+def motivos_segunda_rhf(ministracion):
+    """RO RHF 10.1 n, o y t: la segunda ministración se tramita después del aviso de término (informe final) y de la
+    verificación final en campo de la Delegación (HU-5.2-01), ya con el monto ajustado al porcentaje realizado
+    (RO 7.2; lo ajusta la verificación al firmarse). Si no cumple, no se paga y procede el reintegro (RO 8.1.9 c)."""
+    from cierre.models import VerificacionFinal  # aquí adentro: cierre importa finanzas
+    solicitud = ministracion.solicitud
+    verificacion = VerificacionFinal.objects.filter(solicitud=solicitud).first()
+    if verificacion is not None and verificacion.resultado != VerificacionFinal.Resultado.CUMPLE:
+        return [f'La verificación final no cumple ({verificacion.resultado_texto.lower()}): no se paga la segunda '
+                'ministración y procede el reintegro (RO RHF 8.1.9 c), que gestiona la Unidad Jurídica (HU-4.2-01). '
+                'Si la persona termina dentro del plazo, la Delegación puede registrar una nueva visita.']
+    motivos = []
+    if not solicitud.reportes.filter(tipo=Reporte.Tipo.FINAL).exists():
+        motivos.append('Falta el aviso de término de actividades del beneficiario (informe final, RO RHF 10.1 t).')
+    if verificacion is None:
+        motivos.append('Falta la verificación final en campo de la Delegación Regional (HU-5.2-01, RO RHF 10.1 n).')
+    return motivos
+
+
 def asignar_esquema(solicitud, clave):
     """HU-4.1-01: crea las ministraciones del esquema elegido. Si ya tenía uno y ninguna ministración ha
     avanzado (sin soportes ni trámite), lo reemplaza. Regresa la lista de ministraciones creadas."""
@@ -204,7 +236,7 @@ def asignar_esquema(solicitud, clave):
 # ---------- HU-4.1-02 · Soportes de la solicitud de cheque ----------
 
 class SoporteMinistracion(models.Model):
-    """Documentación comprobatoria que integra el Departamento de Servicios Ambientales para tramitar el pago.
+    """Documentación comprobatoria que integra el Área Responsable del Programa (RO RHF 10.1 l y o) para tramitar el pago.
     El contrato firmado y el estado de cuenta ya están en el expediente (HU-2.8-01 y HU-2.9-01): no se repiten.
     Por definir: la lista oficial de soportes; por ahora se piden la solicitud de cheque y el recibo."""
 

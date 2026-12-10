@@ -15,7 +15,7 @@ from rest_framework.test import APITestCase
 from registro.models import Convocatoria, Documento, Programa, Solicitud
 from registro.plazos import sumar_dias_habiles
 
-from .models import CuentaBancaria, Formalizacion, Listado
+from .models import Contrato, CuentaBancaria, Formalizacion, Listado
 
 
 MEDIA_PRUEBAS = tempfile.mkdtemp()  # los archivos de prueba no ensucian backend/media
@@ -278,7 +278,11 @@ class FlujoAprobacionTests(APITestCase):
 
     # ---------- HU-2.7-01 · Envío del contrato de adhesión ----------
 
-    def enviar_contrato(self, archivo=None):
+    def enviar_contrato(self, archivo=None, validado=True):
+        """El Comité envía el contrato. Con validado=True, antes deja el contrato de Jurídica validado (HU-2.7-01)."""
+        if validado and not Contrato.objects.filter(solicitud=self.solicitud).exists():
+            Contrato.objects.create(solicitud=self.solicitud, superficie=10, fundamento='RO vigentes',
+                                    validado_el=timezone.localdate())
         archivo = archivo or SimpleUploadedFile('Contrato.pdf', b'%PDF-1.4 contrato', content_type='application/pdf')
         return self.client.post(self.url('enviar-contrato'), {
             'contrato': archivo, 'numero': 'CA-PEG-2026-P001', 'folio_proyecto': 'PEG-2026-P001',
@@ -300,6 +304,22 @@ class FlujoAprobacionTests(APITestCase):
         # Queda en el historial, pero el estado no cambia
         self.assertEqual(r.data['estado'], 'BENEFICIARIO')
         self.assertEqual(r.data['historial'][-1]['evento'], 'CONTRATO_ENVIADO')
+
+    def test_no_se_envia_contrato_sin_validacion_de_juridica(self):
+        self.llevar_a_beneficiario()
+        mail.outbox.clear()
+        r = self.enviar_contrato(validado=False)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('todavía no genera', str(r.data))
+        Contrato.objects.create(solicitud=self.solicitud, superficie=10, fundamento='RO vigentes')
+        self.assertIn('todavía no valida', str(self.enviar_contrato(validado=False).data))
+        self.assertEqual(len(mail.outbox), 0)
+        # Validado y enviado, Jurídica ya no le puede quitar la validación
+        Contrato.objects.filter(solicitud=self.solicitud).update(validado_el=timezone.localdate())
+        self.assertEqual(self.enviar_contrato().status_code, 200)
+        r = self.client.post('/api/contratos/validar/', {'solicitud': self.solicitud.id, 'validado': False}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('ya envió', str(r.data))
 
     def test_no_se_envia_contrato_si_no_es_beneficiario(self):
         self.client.post(self.url('aceptar'))  # cotejada, pero sin dictamen

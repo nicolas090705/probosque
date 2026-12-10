@@ -14,6 +14,7 @@ import { MUNICIPIOS, delegacionDeMunicipio } from "./municipios";
 // Otras dos propiedades opcionales:
 //   calcular(respuestas)    → el valor lo pone el sistema (no se captura): la delegación sale del municipio
 //   nota                    → texto de ayuda que se muestra debajo del campo
+//   mascara                 → limpia lo tecleado: "nombre", "telefono", "clave", "folios", "correo" (utilidades/mascaras.js)
 //   validar(respuestas)     → mensaje de error si el valor no cumple una regla de las RO ("" o undefined = bien)
 
 // ---------- Constructores de campos ----------
@@ -147,9 +148,9 @@ const filaNombre = (prefijo, subseccion, obligatorio, visibleSi) => {
     ? [`${prefijo}Nombres`, `${prefijo}PrimerApellido`, `${prefijo}SegundoApellido`]
     : ["nombres", "apellidos", "segundoApellido"];
   return [
-    texto(ids[0], "Nombre(s)", obligatorio, extra),
-    texto(ids[1], "Primer apellido", obligatorio, extra),
-    texto(ids[2], "Segundo apellido", false, extra),
+    texto(ids[0], "Nombre(s)", obligatorio, { ...extra, mascara: "nombre" }),
+    texto(ids[1], "Primer apellido", obligatorio, { ...extra, mascara: "nombre" }),
+    texto(ids[2], "Segundo apellido", false, { ...extra, mascara: "nombre" }),
   ];
 };
 
@@ -325,6 +326,7 @@ const camposRefrendo = () => [
       "porque puede cambiar de un año a otro.",
   }),
   texto("foliosRefrendo", "Folios de refrendo o mantenimiento (2021, 2022, 2023, 2024)", true, {
+    mascara: "folios",
     seccion: "Refrendo",
     ancho: "completo",
     visibleSi: esRefrendo,
@@ -375,10 +377,24 @@ const camposRestauracion = formulario501A(
   [
     numero("superficieTotal", "Superficie total a incorporar (ha)", true, { subseccion: SUB_REEF }),
     numero("restauracionIntegral", "Restauración forestal integral (ha)", false, { subseccion: SUB_REEF_CONCEPTOS }),
+    // RO RHF 7.1: modalidad uno (sin planta, obras de suelo) o dos (con planta). El backend la exige si pide hectáreas
+    opcionUnica("modalidadRestauracion", "Modalidad de la restauración forestal integral", ["Modalidad uno", "Modalidad dos"], true, {
+      subseccion: SUB_REEF_CONCEPTOS,
+      visibleSi: (r) => mayorQueCero(r.restauracionIntegral),
+    }),
     numero("bosquesAgua", "Bosques de Agua (ha)", false, { subseccion: SUB_REEF_CONCEPTOS }),
     numero("preservacionReforestacion2022", "Preservación de reforestaciones 2022 (ha)", false, { subseccion: SUB_REEF_CONCEPTOS, ancho: "tercio" }),
     numero("preservacionReforestacion2023", "Preservación de reforestaciones 2023 (ha)", false, { subseccion: SUB_REEF_CONCEPTOS, ancho: "tercio" }),
     numero("preservacionReforestacion2024", "Preservación de reforestaciones 2024 (ha)", false, { subseccion: SUB_REEF_CONCEPTOS, ancho: "tercio" }),
+    // RO RHF 8.1.9 b) num. 14 y 8.1.1.1 m): no se apoya la misma área con otro programa del mismo propósito.
+    // Lo revisa el Área Técnica en el dictamen (criterio de selección m).
+    opcionUnica("beneficiadoOtroPrograma", "¿El predio recibe otro apoyo con el mismo propósito?", ["Sí", "No"], true, {
+      subseccion: "Otros apoyos",
+    }),
+    texto("otroProgramaMismoProposito", "Indica el otro programa y lugar", true, {
+      subseccion: "Otros apoyos",
+      visibleSi: (r) => r.beneficiadoOtroPrograma === "Sí",
+    }),
   ],
   [
     // 9. Aplica solo si se pide superficie de restauración forestal integral
@@ -563,7 +579,7 @@ const camposManejoForestal = [
 
   // El prestador de servicios forestales elabora los estudios: aplica solo si pide algún ETF
   ...[
-    texto("prestadorNombre", "Nombre", true, { ancho: "completo" }),
+    texto("prestadorNombre", "Nombre", true, { ancho: "completo", mascara: "nombre" }),
     texto("registroForestalLibro", "Registro Forestal Nacional: Libro", true, { ancho: "tercio" }),
     texto("registroForestalTipo", "Tipo", true, { ancho: "tercio" }),
     texto("registroForestalVolumen", "Volumen", true, { ancho: "tercio" }),
@@ -667,6 +683,7 @@ const camposManejoForestal = [
 
   // Autorización del FO-PB-501B: la segunda persona beneficiaria es obligatoria (RO MFS, requisitos)
   texto("segundaPersonaNombres", "Nombre completo de la segunda persona beneficiaria", true, {
+    mascara: "nombre",
     seccion: "Autorización",
     subseccion: SUB_SEGUNDA,
     nota: "En núcleos agrarios debe ser integrante del comisariado o su suplente.",
