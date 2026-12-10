@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { API_URL, pedir } from "../api/cliente";
+import { etiquetaDeDocumento, nombreDocumento, renombrarArchivo } from "../utilidades/nombresDocumentos";
 
 // El estado ya no vive en localStorage: se pide a la API de Django.
 // Este archivo traduce entre los nombres del frontend (camelCase) y los de la API (snake_case),
@@ -37,13 +38,24 @@ function convocatoriaDesdeApi(c) {
   };
 }
 
+// Cada documento se muestra con el requisito al que se subió y el folio: "CURP PEG-2026-0001.pdf"
+function documentosDesdeApi(s) {
+  const cuantos = {};
+  return s.documentos.map((d) => {
+    cuantos[d.tipo] = (cuantos[d.tipo] ?? 0) + 1;
+    const nombre = nombreDocumento({ programa: s.programa, tipo: d.tipo, folio: s.folio, original: d.nombre, numero: cuantos[d.tipo] });
+    return { id: d.id, tipo: d.tipo, nombre, nombreOriginal: d.nombre, url: d.archivo };
+  });
+}
+
 function solicitudDesdeApi(s) {
   const respuestas = { ...s.datos_programa };
+  const documentos = documentosDesdeApi(s);
   for (const [campoFront, campoApi] of Object.entries(COLUMNAS)) {
     respuestas[campoFront] = s[campoApi];
   }
   // Cada documento se muestra en el campo de archivo de donde salió (tipo = id del campo)
-  for (const documento of s.documentos) {
+  for (const documento of documentos) {
     const anterior = respuestas[documento.tipo];
     respuestas[documento.tipo] = anterior ? [].concat(anterior, documento.nombre) : documento.nombre;
   }
@@ -61,7 +73,7 @@ function solicitudDesdeApi(s) {
     limiteSubsanacion: s.limite_subsanacion,
     historial: s.historial,
     // Documentos con su URL para abrirlos (Recepción y Dictámenes)
-    documentos: s.documentos.map((d) => ({ id: d.id, tipo: d.tipo, nombre: d.nombre, url: d.archivo })),
+    documentos,
     ubicacion: s.ubicacion, // GeoJSON { type: "Point", coordinates: [longitud, latitud] } o null
     poligono: s.poligono, // GeoJSON MultiPolygon con los límites del predio (lo dibuja MapaPredio) o null
     limiteAvisoFaltantes: s.limite_aviso_faltantes, // N5: plazos calculados por Django
@@ -108,6 +120,24 @@ function cuentaBancariaDesdeApi(c) {
     contratoMancomunadoUrl: c.contrato_mancomunado || null,
     contratoMancomunadoNombre: nombreDeArchivo(c.contrato_mancomunado),
     registradaEl: c.fecha_registro,
+  };
+}
+
+// HU-2.8-01 · Contrato que firma en línea la persona beneficiaria (null si aún no se le envía)
+function firmaContratoDesdeApi(f) {
+  if (!f) return null;
+  return {
+    numero: f.numero,
+    folioProyecto: f.folio_proyecto,
+    contratoUrl: f.contrato || null, // vacío en contratos enviados antes de la firma en línea
+    enviadoEl: f.enviado_el,
+    firmadoComiteEl: f.firmado_comite_el, // el Comité lo firma al generarlo (null en contratos anteriores)
+    firmadoEl: f.firmado_el, // firma de la persona: fecha y hora (ISO) o null
+    huella: f.huella,
+    segundaPersona: f.segunda_persona ?? "", // "" si no designó segunda persona beneficiaria
+    firmadoSegundaEl: f.firmado_segunda_el ?? null,
+    huellaSegunda: f.huella_segunda ?? "",
+    fechaLimiteFirma: f.fecha_limite_firma,
   };
 }
 
@@ -495,11 +525,12 @@ export function ProveedorAlmacen({ children }) {
 
       // 2) Subir cada archivo, ligado a la solicitud recién creada
       for (const [tipo, lista] of Object.entries(archivos)) {
-        for (const archivo of lista) {
+        for (const [i, archivo] of lista.entries()) {
           const datos = new FormData();
           datos.append("solicitud", creada.id);
           datos.append("tipo", tipo);
-          datos.append("archivo", archivo);
+          // Se guarda con el nombre del requisito y el folio, no con el que traía en la computadora
+          datos.append("archivo", renombrarArchivo(archivo, { programa: convocatoria.programa, tipo, folio: creada.folio, numero: i + 1 }));
           await pedir("/documentos/", { metodo: "POST", datos });
         }
       }
@@ -520,11 +551,17 @@ export function ProveedorAlmacen({ children }) {
     // Solicitante: atiende los faltantes dentro del plazo. Django pide el correo de la solicitud.
     // archivos: { campo: [File, ...] }. Cada campo que se manda sustituye a sus archivos anteriores.
     // Regresa la solicitud actualizada (la consulta sin cuenta la guarda en su propio estado).
-    async reenviarDocumentacion(id, archivos = {}, correo = "") {
+    // solicitud: { programa, folio } para nombrar los archivos (la consulta sin cuenta no está en la lista)
+    async reenviarDocumentacion(id, archivos = {}, correo = "", solicitud = solicitudes.find((s) => s.id === id)) {
       const datos = new FormData();
       datos.append("correo", correo);
       for (const [tipo, lista] of Object.entries(archivos)) {
-        for (const archivo of lista) datos.append(tipo, archivo); // mismo nombre de campo = varios archivos
+        for (const [i, archivo] of lista.entries()) {
+          const nuevo = solicitud
+            ? renombrarArchivo(archivo, { programa: solicitud.programa, tipo, folio: solicitud.folio, numero: i + 1 })
+            : archivo;
+          datos.append(tipo, nuevo); // mismo nombre de campo = varios archivos
+        }
       }
       return actualizar(await pedir(`/solicitudes/${id}/reenviar/`, { metodo: "POST", datos }));
     },
@@ -571,6 +608,24 @@ export function ProveedorAlmacen({ children }) {
     async leerFormalizaciones() {
       const lista = await pedir("/formalizaciones/");
       return Object.fromEntries(lista.map((f) => [f.solicitud, formalizacionDesdeApi(f)]));
+    },
+    // HU-2.8-01 · La persona beneficiaria firma su contrato en línea (con el token de su cuenta)
+    // null si todavía no se le envía el contrato
+    async leerMiContrato() {
+      return firmaContratoDesdeApi(await pedir("/firma-contrato/mio/", { conToken: true }));
+    },
+    // como: "TITULAR" (la persona beneficiaria) o "SEGUNDA" (la segunda persona beneficiaria)
+    async firmarMiContrato(solicitudId, como = "TITULAR") {
+      const firma = firmaContratoDesdeApi(
+        await pedir("/firma-contrato/firmar/", { metodo: "POST", datos: { acepto: true, como }, conToken: true })
+      );
+      actualizar(await pedir(`/solicitudes/${solicitudId}/`)); // la firma queda en el historial
+      return firma;
+    },
+    // Instancia Ejecutora: la firma en línea de la persona (null si no se ha enviado el contrato)
+    async firmaContratoDe(id) {
+      const respuesta = await pedir(`/formalizaciones/soportes/?solicitud=${id}`);
+      return firmaContratoDesdeApi(respuesta.firma_contrato);
     },
     // Soportes: los datos bancarios que capturó el beneficiario (null si todavía no los captura)
     async soportesDeFormalizacion(id) {
@@ -998,6 +1053,23 @@ export function ProveedorAlmacen({ children }) {
       };
     },
     // [{ etapa, documento, listo, detalle }]
+    // HU-5.1-01 · Todos los archivos de la persona, de la solicitud al cierre. Los de la solicitud se nombran con su
+    // requisito y el folio, igual que en Recepción. solicitud: { id, programa, folio }
+    async documentosDeExpediente(solicitud) {
+      const lista = await pedir(`/cierres/documentos/?solicitud=${solicitud.id}`);
+      const cuantos = {};
+      return lista.map((d) => {
+        if (!d.tipo) return { ...d, extension: d.nombre.split(".").pop().toLowerCase() };
+        cuantos[d.tipo] = (cuantos[d.tipo] ?? 0) + 1;
+        const nombre = nombreDocumento({ programa: solicitud.programa, tipo: d.tipo, folio: solicitud.folio, original: d.nombre, numero: cuantos[d.tipo] });
+        return {
+          ...d,
+          documento: etiquetaDeDocumento(solicitud.programa, d.tipo),
+          nombre,
+          extension: d.nombre.split(".").pop().toLowerCase(),
+        };
+      });
+    },
     async expedienteDe(solicitudId) {
       return pedir(`/cierres/expediente/?solicitud=${solicitudId}`);
     },

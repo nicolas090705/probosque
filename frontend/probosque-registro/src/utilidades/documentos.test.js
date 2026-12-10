@@ -3,7 +3,7 @@ import { formularioDePrograma } from "../datos/camposFormulario";
 import { delegacionDeMunicipio, MUNICIPIOS, MUNICIPIOS_POR_DELEGACION } from "../datos/municipios";
 import { DELEGACIONES } from "../datos/catalogos";
 import { CUENTAS_DEMO, ROLES, seccionesDe } from "../datos/usuarios";
-import { acuseDe, dictamenDe, segundaPersonaDe } from "./documentos";
+import { acuseDe, contratoDe, dictamenDe, segundaPersonaDe } from "./documentos";
 
 const respuestas = {
   nombres: "María",
@@ -113,5 +113,32 @@ describe("pantallas por rol", () => {
   it("hay una cuenta de ventanilla por cada delegación", () => {
     const delegaciones = CUENTAS_DEMO.filter((c) => c.rol === ROLES.DELEGACION).map((c) => c.delegacion);
     expect(delegaciones.sort()).toEqual([...DELEGACIONES].sort());
+  });
+});
+
+describe("contrato de adhesión firmado por el Comité", () => {
+  // Manejo Forestal: el Comité lo firma al generarlo. Restauración firma en papel con sus propios firmantes.
+  const mfs = { id: 8, programa: "manejo-forestal" };
+  const resultado = { folioProyecto: "MFS-2026-P001", monto: 10000, ejercicio: "2026" };
+  const contrato = { numero: "CA-MFS-2026-P001", superficie: 5, fundamento: "RO", generadoEl: "2026-12-09" };
+
+  it("lleva el sello de firma del Comité cuando se genera firmado", () => {
+    const firmado = contratoDe({ solicitud, convocatoria: mfs, resultado, contrato, conValidacion: false, firmaComite: "2026-12-09T16:30:00Z" });
+    const comite = firmado.firmas.at(-1);
+    expect(comite.texto).toBe("PROBOSQUE · Comité de Admisión y Seguimiento");
+    expect(comite.sello).toMatch(/^Firmado electrónicamente\n9 de diciembre de 2026/);
+    expect(firmado.firmas[0]).toBe("Persona beneficiaria"); // la persona firma después, en su cuenta
+    expect(firmado.pie).toMatch(/firmado electrónicamente por el Comité/);
+  });
+
+  it("sin firmaComite el renglón queda vacío", () => {
+    const borrador = contratoDe({ solicitud, convocatoria: mfs, resultado, contrato });
+    expect(borrador.firmas.at(-1)).toBe("PROBOSQUE · Comité de Admisión y Seguimiento");
+  });
+
+  it("Restauración conserva su firmante aunque llegue firmaComite", () => {
+    const rhf = contratoDe({ solicitud, convocatoria, resultado, contrato, conValidacion: false, firmaComite: "2026-12-09T16:30:00Z" });
+    expect(rhf.firmas.at(-1)).toBe("PROBOSQUE · Dirección de Restauración y Fomento Forestal");
+    expect(rhf.pie).not.toMatch(/firmado electrónicamente/);
   });
 });

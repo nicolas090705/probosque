@@ -299,6 +299,20 @@ class Solicitud(models.Model):
         self.historial = [*self.historial, {'fecha': timezone.localdate().isoformat(), 'estado': nuevo, 'nota': nota}]
         self.save(update_fields=['estado', 'historial', 'limite_subsanacion'])
 
+    @property
+    def segunda_persona(self):
+        """Nombre de la segunda persona beneficiaria que designó (RO, requisitos), o '' si no hay.
+        Núcleo agrario: el secretario(a) o tesorero(a) que eligió en la tabla I.3. Los demás: su nombre aparte
+        (en el FO-PB-501B de MFS va completo en segundaPersonaNombres). Igual que segundaPersonaDe() en React."""
+        datos = self.datos_programa or {}
+        unir = lambda prefijo: ' '.join(str(datos.get(f'{prefijo}{c}') or '').strip()
+                                        for c in ('Nombres', 'PrimerApellido', 'SegundoApellido')).split()
+        cargo = datos.get('segundaPersonaCargo')
+        if cargo:
+            nombre = ' '.join(unir('secretario' if cargo.startswith('Secretario') else 'tesorero'))
+            return ' · '.join(p for p in (nombre, cargo) if p)
+        return ' '.join(unir('segundaPersona'))
+
     def anotar(self, nota, evento=''):
         """Agrega una nota al historial SIN cambiar el estado (por ejemplo, el envío del contrato).
         "evento" es una clave fija para que el frontend la encuentre sin leer el texto."""
@@ -445,7 +459,8 @@ class Documento(models.Model):
 
     solicitud = models.ForeignKey(Solicitud, on_delete=models.CASCADE, related_name='documentos')
     tipo = models.CharField(max_length=50)  # id del campo en el formulario: 'curp', 'validacionSig'...
-    archivo = models.FileField(upload_to='solicitudes/%Y/%m/')
+    # React lo sube con el nombre del requisito y el folio ("Identificación oficial PEG-2026-0001.pdf"): 255 caracteres
+    archivo = models.FileField(upload_to='solicitudes/%Y/%m/', max_length=255)
     fecha_carga = models.DateTimeField(auto_now_add=True)
 
     TIPO_POLIGONO = 'validacionSig'  # id del campo "Validación de polígonos (SIG)" en React

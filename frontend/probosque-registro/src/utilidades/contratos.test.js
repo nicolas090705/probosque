@@ -136,3 +136,11 @@ describe("firma fuera de plazo (RO 8.1.9.2 e)", () => {
     expect(validarFormalizacion({ ...datos, firmadoEl: "2026-12-09" }, contexto)).toEqual({});
   });
 });
+
+describe("firmaDeContrato (HU-2.8-01)", () => {
+  it("encuentra la firma en línea en el historial", async () => {
+    const { firmaDeContrato } = await import("./contratos");
+    expect(firmaDeContrato({ historial: [{ evento: "CONTRATO_ENVIADO", fecha: "2026-12-01" }] })).toBeNull();
+    expect(firmaDeContrato({ historial: [{ evento: "CONTRATO_FIRMADO_BENEFICIARIO", fecha: "2026-12-03" }] }).fecha).toBe("2026-12-03");
+  });
+});

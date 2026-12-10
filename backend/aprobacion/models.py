@@ -2,6 +2,7 @@
 # HU-2.3-01 (dictamen técnico), HU-2.4-01 (dictamen jurídico), HU-2.8-01 (formalización del contrato)
 # y HU-2.9-01 (cuenta bancaria).
 # La HU-2.1-01 (cotejo) usa los métodos de Solicitud.
+import hashlib
 import json
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -823,6 +824,58 @@ def fecha_envio_contrato(solicitud):
         if entrada.get('evento') == 'CONTRATO_ENVIADO':
             return date.fromisoformat(entrada['fecha'])
     return None
+
+
+class FirmaContrato(models.Model):
+    """HU-2.8-01 · La persona beneficiaria firma su contrato de adhesión desde su cuenta, con un botón.
+    Se crea al enviar el contrato (HU-2.7-01) con la copia del PDF que se mandó por correo; al firmar se guardan
+    la fecha y hora y una huella SHA-256 (del PDF, el folio, el número y la hora) como constancia de que firmó
+    ESE documento. Es una firma electrónica simple: si PROBOSQUE pide e.firma (FIEL), queda por definir.
+    La Instancia Ejecutora la ve en Formalización como "firmado por la persona beneficiaria"."""
+
+    solicitud = models.OneToOneField(Solicitud, on_delete=models.CASCADE, primary_key=True, related_name='firma_contrato')
+    numero = models.CharField(max_length=40)
+    contrato = models.FileField(upload_to='contratos/enviados/%Y/', blank=True)  # vacío en contratos enviados antes
+    enviado_el = models.DateTimeField(default=timezone.now)
+    firmado_comite_el = models.DateTimeField(null=True, blank=True)  # el contrato se genera ya firmado por el Comité
+    firmado_el = models.DateTimeField(null=True, blank=True)  # firma de la persona beneficiaria
+    huella = models.CharField(max_length=64, blank=True)
+    # Segunda persona beneficiaria (si la designó): firma desde la misma cuenta, con su propio botón
+    firmado_segunda_el = models.DateTimeField(null=True, blank=True)
+    huella_segunda = models.CharField(max_length=64, blank=True)
+
+    class Meta:
+        verbose_name = 'firma de contrato'
+        verbose_name_plural = 'firmas de contratos'
+
+    def __str__(self):
+        return f'Firma del contrato {self.numero}'
+
+    TITULAR, SEGUNDA = 'TITULAR', 'SEGUNDA'
+
+    def firmar(self, como=TITULAR):
+        """Firma la persona beneficiaria (TITULAR) o la segunda persona beneficiaria (SEGUNDA), en cualquier orden.
+        Lanza ValidationError si no se puede."""
+        if self.solicitud.estado != Solicitud.Estado.BENEFICIARIO:
+            raise ValidationError('Solo las personas beneficiarias firman el contrato de adhesión.')
+        segunda = como == self.SEGUNDA
+        if segunda and not self.solicitud.segunda_persona:
+            raise ValidationError('La solicitud no tiene segunda persona beneficiaria designada.')
+        campo_fecha, campo_huella = ('firmado_segunda_el', 'huella_segunda') if segunda else ('firmado_el', 'huella')
+        anterior = getattr(self, campo_fecha)
+        if anterior:
+            quien = 'La segunda persona beneficiaria ya firmó' if segunda else 'Ya firmaste tu contrato'
+            raise ValidationError(f'{quien} el {timezone.localtime(anterior):%d/%m/%Y a las %H:%M}.')
+        momento = timezone.now()
+        contenido = b''
+        if self.contrato:
+            with self.contrato.open('rb') as archivo:
+                contenido = archivo.read()
+        # La huella incluye quién firma: así la de la titular y la de la segunda persona son distintas
+        sello = f'{self.solicitud.folio}|{self.numero}|{como}|{momento.isoformat()}'.encode()
+        setattr(self, campo_fecha, momento)
+        setattr(self, campo_huella, hashlib.sha256(contenido + sello).hexdigest())
+        self.save(update_fields=[campo_fecha, campo_huella])
 
 
 class Formalizacion(models.Model):

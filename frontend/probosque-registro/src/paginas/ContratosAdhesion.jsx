@@ -25,7 +25,9 @@ export default function ContratosAdhesion() {
   const enviados = filas.filter((f) => f.envio).length;
 
   // El mismo modelo de documento sirve para descargar y para enviar: así lo que se ve es lo que llega
-  const documentoDe = (f) => documentoContrato(f, { convocatorias, contratos, hoy: hoyISO() });
+  // firmaComite: al generarlo, el Comité lo firma con la fecha y hora de ese momento
+  const documentoDe = (f, firmaComite = new Date().toISOString()) =>
+    documentoContrato(f, { convocatorias, contratos, hoy: hoyISO(), firmaComite });
 
   const ejecutar = async (f, accion) => {
     setTrabajando(f.id);
@@ -45,7 +47,7 @@ export default function ContratosAdhesion() {
       const archivo = await pdfComoArchivo(documento);
       await enviarContrato(f.id, archivo, documento.folio, f.folioProyecto);
       setAviso({
-        texto: `${f.folioProyecto}: contrato ${documento.folio} enviado a ${f.solicitud.correo} con la notificación de alta en el programa.`,
+        texto: `${f.folioProyecto}: contrato ${documento.folio} firmado por el Comité y enviado a ${f.solicitud.correo} con la notificación de alta en el programa.`,
       });
     });
 
@@ -155,7 +157,9 @@ export default function ContratosAdhesion() {
                       </td>
                       <td className="li-numero">{f.monto > 0 ? pesos(f.monto) : "Solo planta"}</td>
                       <td>
-                        {f.envio ? (
+                        {f.firmaBeneficiario ? (
+                          <span className="app-etiqueta">Firmado por la persona el {fechaLarga(f.firmaBeneficiario.fecha)}</span>
+                        ) : f.envio ? (
                           <span className="app-etiqueta">Enviado el {fechaLarga(f.envio.fecha)}</span>
                         ) : (
                           <span className="app-etiqueta app-etiqueta--cerrada">Sin enviar</span>
@@ -168,10 +172,10 @@ export default function ContratosAdhesion() {
                             className={`app-boton ${f.envio ? "" : "app-boton--primario"}`}
                             disabled={trabajando !== null || !validado}
                             title={validado ? undefined : "Primero la Unidad Jurídica genera y valida el contrato"}
-                            aria-label={`Generar y enviar el contrato de ${f.folioProyecto}`}
+                            aria-label={`Generar el contrato firmado de ${f.folioProyecto} y enviarlo`}
                             onClick={() => enviar(f)}
                           >
-                            {ocupado ? "Enviando..." : f.envio ? "Reenviar contrato" : "Generar y enviar contrato"}
+                            {ocupado ? "Enviando..." : f.envio ? "Reenviar contrato firmado" : "Generar contrato firmado"}
                           </button>
                           <button
                             type="button"

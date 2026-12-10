@@ -92,6 +92,10 @@ class Reporte(models.Model):
             self.periodo = ''
             if otros.exists():
                 raise ValidationError(f'Ya enviaste tu {self.get_tipo_display().lower()}.')
+            if self.tipo == self.Tipo.FINAL:
+                faltan = pendientes_antes_del_final(self.solicitud, formalizacion, tipos)
+                if faltan:
+                    raise ValidationError('Antes del informe final envía ' + '; '.join(faltan) + '.')
 
         if not (self.actividades or '').strip():
             errores['actividades'] = 'Describe las actividades que realizaste.'
@@ -99,6 +103,32 @@ class Reporte(models.Model):
             errores['archivo'] = 'El reporte debe ser un PDF con el formato establecido.'
         if errores:
             raise ValidationError(errores)
+
+
+def periodos_del_contrato(formalizacion, hoy=None):
+    """Meses que se reportan ('AAAA-MM'): del mes de la firma al mes actual, sin pasar de la fecha límite."""
+    desde = mes_de(formalizacion.firmado_el)
+    hasta = min(mes_de(hoy or timezone.localdate()), mes_de(formalizacion.fecha_limite_obligaciones))
+    meses, anio, mes = [], int(desde[:4]), int(desde[5:])
+    while f'{anio:04d}-{mes:02d}' <= hasta:
+        meses.append(f'{anio:04d}-{mes:02d}')
+        anio, mes = (anio + 1, 1) if mes == 12 else (anio, mes + 1)
+    return meses
+
+
+def pendientes_antes_del_final(solicitud, formalizacion, tipos):
+    """Lo que falta entregar antes del informe final (textos). Los reportes mensuales de todos los meses del
+    contrato hasta hoy o, en MFS, el entregable del concepto aprobado."""
+    enviados = Reporte.objects.filter(solicitud=solicitud)
+    faltan = []
+    if Reporte.Tipo.PERIODICO in tipos:
+        hechos = set(enviados.filter(tipo=Reporte.Tipo.PERIODICO).values_list('periodo', flat=True))
+        meses = [m for m in periodos_del_contrato(formalizacion) if m not in hechos]
+        if meses:
+            faltan.append(f'tus reportes mensuales de: {", ".join(meses)}')
+    if Reporte.Tipo.ENTREGABLE in tipos and not enviados.filter(tipo=Reporte.Tipo.ENTREGABLE).exists():
+        faltan.append('el entregable de tu concepto aprobado')
+    return faltan
 
 
 def tipos_de_reporte(solicitud):

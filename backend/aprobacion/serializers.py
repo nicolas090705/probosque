@@ -6,8 +6,8 @@ from rest_framework import serializers
 from registro.serializers import ReglasDelModeloMixin
 
 from .models import (
-    Concepto, Contrato, CuentaBancaria, DiagnosticoTecnico, Dictamen, EvidenciaDiagnostico, Formalizacion, Listado,
-    SuperficieConcepto, Sustitucion, ZonaClimatica,
+    Concepto, Contrato, CuentaBancaria, DiagnosticoTecnico, Dictamen, EvidenciaDiagnostico, FirmaContrato, Formalizacion,
+    Listado, SuperficieConcepto, Sustitucion, ZonaClimatica,
 )
 
 
@@ -267,3 +267,26 @@ class SustitucionSerializer(serializers.ModelSerializer):
         model = Sustitucion
         fields = ['id', 'tipo', 'sale', 'folio_sale', 'entra', 'folio_entra', 'nueva_titular', 'monto', 'acuerdo', 'fecha']
         read_only_fields = ['fecha']
+
+
+class FirmaContratoSerializer(serializers.ModelSerializer):
+    """HU-2.8-01 · Contrato de adhesión que firma la persona beneficiaria. contrato = URL del PDF enviado."""
+    folio_proyecto = serializers.CharField(source='solicitud.folio_proyecto', read_only=True)
+    fecha_limite_firma = serializers.DateField(source='solicitud.fecha_limite_firma', read_only=True)
+    segunda_persona = serializers.CharField(source='solicitud.segunda_persona', read_only=True)  # '' si no hay
+
+    class Meta:
+        model = FirmaContrato
+        fields = ['numero', 'folio_proyecto', 'contrato', 'enviado_el', 'firmado_comite_el', 'firmado_el', 'huella',
+                  'segunda_persona', 'firmado_segunda_el', 'huella_segunda', 'fecha_limite_firma']
+
+
+class FirmarContratoSerializer(serializers.Serializer):
+    acepto = serializers.BooleanField(help_text='La persona marcó "Leí el contrato y acepto sus términos".')
+    como = serializers.ChoiceField(choices=['TITULAR', 'SEGUNDA'], default='TITULAR',
+                                   help_text='TITULAR: la persona beneficiaria · SEGUNDA: la segunda persona beneficiaria.')
+
+    def validate_acepto(self, valor):
+        if not valor:
+            raise serializers.ValidationError('Marca que leíste el contrato y aceptas sus términos.')
+        return valor

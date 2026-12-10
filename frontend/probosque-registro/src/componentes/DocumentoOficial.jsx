@@ -51,9 +51,16 @@ export default function DocumentoOficial({ documento }) {
 
       {documento.firmas?.length > 0 && (
         <div className="doc-firmas">
-          {documento.firmas.map((firma) => (
-            <p key={firma}>{firma}</p>
-          ))}
+          {documento.firmas.map((firma) =>
+            typeof firma === "string" ? (
+              <p key={firma}>{firma}</p>
+            ) : (
+              <p key={firma.texto} className="doc-firmada">
+                <span className="doc-sello">{firma.sello}</span>
+                {firma.texto}
+              </p>
+            )
+          )}
         </div>
       )}
       {documento.pie && <p className="doc-pie">{documento.pie}</p>}

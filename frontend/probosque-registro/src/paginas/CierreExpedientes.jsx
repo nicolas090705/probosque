@@ -7,6 +7,7 @@ import { constanciaCierreDe, informeCierreDe } from "../utilidades/documentos";
 import { descargarPdf } from "../utilidades/pdf";
 import { fechaLarga, hoyISO, pesos } from "../utilidades/reglas";
 import { estaFormalizada } from "../utilidades/seguimiento";
+import DocumentosExpediente from "../componentes/DocumentosExpediente";
 import "./Listados.css";
 import "./Contratos.css";
 import "./Formalizacion.css";
@@ -202,6 +203,9 @@ function EditorCierre({ fila, convocatoria, cierre, onCancelar, onCerrado }) {
           ))}
         </ul>
       )}
+
+      <h3 className="app-subtitulo">Documentos del expediente</h3>
+      <DocumentosExpediente solicitud={fila.solicitud} />
 
       {cierre ? (
         <>

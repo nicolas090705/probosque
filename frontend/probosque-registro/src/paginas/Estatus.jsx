@@ -12,6 +12,7 @@ import { useAlmacen } from "../estado/Almacen";
 import { useSesion } from "../estado/Sesion";
 import EnlaceUbicacion from "../componentes/EnlaceUbicacion";
 import MapaPredio from "../componentes/MapaPredio";
+import FirmaContrato from "../componentes/FirmaContrato";
 import { apoyoDe, fechaLarga, pesos } from "../utilidades/reglas";
 
 // Qué mostrar en cada paso de la ruta según el estado de la solicitud
@@ -220,6 +221,7 @@ export function DetalleSolicitud({ solicitud, onReenviar }) {
 // Pestañas de la solicitud abierta. La elegida va en la dirección (?pestana=), así sobrevive a recargar la página.
 const PESTANAS = [
   { id: "estado", texto: "Estado de solicitud" },
+  { id: "contrato", texto: "Contrato de adhesión" }, // HU-2.8-01: lo firma con un botón
   { id: "bancarios", texto: "Datos bancarios" },
   { id: "reportes", texto: "Reportes de cumplimiento" },
 ];
@@ -350,6 +352,18 @@ export default function Estatus() {
                 />
               </>
             )}
+
+            {/* HU-2.8-01: lee y firma su contrato de adhesión */}
+            {pestana === "contrato" &&
+              (!esBeneficiaria ? (
+                <Pendiente>
+                  Podrás firmar tu contrato de adhesión cuando el Comité apruebe tu solicitud en el listado definitivo.
+                </Pendiente>
+              ) : !esSuCuenta ? (
+                <Pendiente>El contrato de {solicitud.folio} se firma con la cuenta de esa solicitud.</Pendiente>
+              ) : (
+                <FirmaContrato solicitudId={solicitud.id} />
+              ))}
 
             {/* HU-2.9-01: ya aprobada, captura la cuenta donde se deposita el apoyo */}
             {pestana === "bancarios" &&

@@ -27,6 +27,14 @@ export function segundaPersonaDe(r) {
   return nombreDe(r, "segundaPersona");
 }
 
+// "9 de diciembre de 2026, 10:35" para el sello de una firma electrónica
+const fechaHoraLarga = (iso) =>
+  new Date(iso).toLocaleString("es-MX", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+// Una firma puede ser solo el texto bajo el renglón ("Persona beneficiaria") o, si ya se firmó,
+// { texto, sello }: el sello va sobre el renglón ("Firmado electrónicamente · fecha y hora")
+export const textoDeFirma = (firma) => (typeof firma === "string" ? firma : firma.texto);
+
 // Quita las filas sin valor para no imprimir renglones vacíos
 // "2026-12-08T10:15:00-06:00" → "8 de diciembre de 2026, 10:15 h" (hora de la Ciudad de México)
 export const fechaHora = (iso) =>
@@ -168,7 +176,8 @@ export function obligacionesDe(programa) {
 //   resultado: fila aprobada del listado definitivo ({ folioProyecto, monto, ejercicio })
 //   contrato: { numero, superficie, fundamento, generadoEl, validadoEl }
 //   conValidacion: false en el contrato que se envía al beneficiario (no lleva el estado interno de Jurídico)
-export function contratoDe({ solicitud, convocatoria, resultado, contrato, conValidacion = true }) {
+//   firmaComite: fecha y hora (ISO) en que el Comité lo firma al generarlo; null = renglón de firma vacío
+export function contratoDe({ solicitud, convocatoria, resultado, contrato, conValidacion = true, firmaComite = null }) {
   const r = solicitud.respuestas;
   const claveProg = convocatoria?.programa ?? solicitud.programa;
   const programa = nombrePrograma(claveProg);
@@ -260,9 +269,16 @@ export function contratoDe({ solicitud, convocatoria, resultado, contrato, conVa
     firmas: [
       "Persona beneficiaria",
       ...(segunda ? [`Segunda persona beneficiaria · ${segunda}`] : []),
-      reglasRhf ? reglasRhf.firmas.at(-1) : "PROBOSQUE · Instancia Ejecutora",
+      // Restauración firma en papel con sus propios firmantes (RO RHF); los demás, el Comité al generarlo
+      reglasRhf
+        ? reglasRhf.firmas.at(-1)
+        : firmaComite
+          ? { texto: "PROBOSQUE · Comité de Admisión y Seguimiento", sello: `Firmado electrónicamente\n${fechaHoraLarga(firmaComite)}` }
+          : "PROBOSQUE · Comité de Admisión y Seguimiento",
     ],
-    pie: "Contrato generado con la plantilla automatizada del sistema. Adquiere validez con las firmas de formalización.",
+    pie: firmaComite && !reglasRhf
+      ? "Contrato firmado electrónicamente por el Comité de Admisión y Seguimiento. Adquiere validez con la firma de la persona beneficiaria."
+      : "Contrato generado con la plantilla automatizada del sistema. Adquiere validez con las firmas de formalización.",
   };
 }
 

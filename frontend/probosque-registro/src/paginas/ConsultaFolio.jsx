@@ -67,7 +67,7 @@ export default function ConsultaFolio() {
 
   // El reenvío lleva el mismo correo con que se abrió la solicitud; Django lo vuelve a revisar
   const reenviar = async (id, archivos) => {
-    setSolicitud(await reenviarDocumentacion(id, archivos, correoConsultado));
+    setSolicitud(await reenviarDocumentacion(id, archivos, correoConsultado, solicitud));
   };
 
   return (

@@ -56,8 +56,10 @@ class EntregableMfsTests(MfsBase):
         self.entrar_como_beneficiario()
         self.assertEqual(self.client.get('/api/reportes/mios/').data['tipos'], ['ENTREGABLE', 'FINAL'])
         self.assertIn('no recibe', str(self.enviar('PERIODICO').data))
+        self.assertIn('entregable', str(self.enviar('FINAL').data))  # sin entregable no hay informe final
         self.assertEqual(self.enviar('ENTREGABLE').status_code, 200)
         self.assertIn('Ya enviaste', str(self.enviar('ENTREGABLE').data))
+        self.assertEqual(self.enviar('FINAL').status_code, 200)  # con el entregable ya se recibe el final
         from cierre.models import expediente_de
         punto = next(p for p in expediente_de(self.solicitud) if 'Entregable' in p['documento'])
         self.assertTrue(punto['listo'])

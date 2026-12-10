@@ -55,10 +55,21 @@
 .ps-lista {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 0 6px 0 0; /* espacio para la barra de desplazamiento */
   display: flex;
   flex-direction: column;
   gap: 8px;
+  /* Unas 4 solicitudes a la vista; el resto se ve desplazando la lista */
+  max-height: min(26rem, 55vh);
+  overflow-y: auto;
+  overscroll-behavior: contain; /* al llegar al final no se desplaza toda la página */
+  scrollbar-gutter: stable;
+}
+
+.ps-lista:focus-visible {
+  outline: 2px solid var(--pino);
+  outline-offset: 4px;
+  border-radius: 10px;
 }
 
 .ps-fila {
