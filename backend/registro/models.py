@@ -271,6 +271,20 @@ class Solicitud(models.Model):
         self.historial = [*self.historial, {'fecha': timezone.localdate().isoformat(), 'estado': nuevo, 'nota': nota}]
         self.save(update_fields=['estado', 'historial', 'limite_subsanacion'])
 
+    @property
+    def segunda_persona(self):
+        """Nombre de la segunda persona beneficiaria que designó (RO, requisitos), o '' si no hay.
+        Núcleo agrario: el secretario(a) o tesorero(a) que eligió en la tabla I.3. Los demás: su nombre aparte
+        (en el FO-PB-501B de MFS va completo en segundaPersonaNombres). Igual que segundaPersonaDe() en React."""
+        datos = self.datos_programa or {}
+        unir = lambda prefijo: ' '.join(str(datos.get(f'{prefijo}{c}') or '').strip()
+                                        for c in ('Nombres', 'PrimerApellido', 'SegundoApellido')).split()
+        cargo = datos.get('segundaPersonaCargo')
+        if cargo:
+            nombre = ' '.join(unir('secretario' if cargo.startswith('Secretario') else 'tesorero'))
+            return ' · '.join(p for p in (nombre, cargo) if p)
+        return ' '.join(unir('segundaPersona'))
+
     def anotar(self, nota, evento=''):
         """Agrega una nota al historial SIN cambiar el estado (por ejemplo, el envío del contrato).
         "evento" es una clave fija para que el frontend la encuentre sin leer el texto."""

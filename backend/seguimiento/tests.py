@@ -10,7 +10,7 @@ from aprobacion.models import Formalizacion
 from registro.models import Convocatoria, Programa, Solicitud
 from registro.plazos import sumar_dias_habiles
 
-from .models import Reporte, ValePlanta, mes_de
+from .models import Reporte, ValePlanta, mes_de, periodos_del_contrato
 
 
 def pdf(nombre='archivo.pdf'):
@@ -112,8 +112,17 @@ class ReportesTests(BaseSeguimiento):
         self.assertFalse(Reporte.objects.exists())
 
     def test_informe_final_solo_una_vez(self):
-        self.formalizar()
+        formalizacion = self.formalizar()
         self.entrar_como_beneficiario()
+        meses = periodos_del_contrato(formalizacion)
+        # Sin los mensuales no se recibe el informe final; dice cuáles faltan
+        r = self.enviar(tipo='FINAL')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn(meses[0], str(r.data))
+        for mes in meses[:-1]:
+            self.assertEqual(self.enviar(periodo=mes).status_code, 200)
+        self.assertIn(meses[-1], str(self.enviar(tipo='FINAL').data))  # todavía falta el último
+        self.enviar(periodo=meses[-1])
         r = self.enviar(tipo='FINAL')
         self.assertEqual(r.status_code, 200, r.data)
         self.assertEqual(r.data['periodo'], '')

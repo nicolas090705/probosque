@@ -111,7 +111,18 @@ async function construirPdf(documento) {
       pdf.setFont("helvetica", "normal");
       pdf.setFontSize(8.5);
       pdf.setTextColor(...GRIS);
-      pdf.text(pdf.splitTextToSize(firma, columna - 24), x + columna / 2, y + 12, { align: "center" });
+      const texto = typeof firma === "string" ? firma : firma.texto;
+      if (firma.sello) {
+        // Firma electrónica: sello en verde encima del renglón, donde iría la firma a mano
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(8.5);
+        pdf.setTextColor(...VERDE);
+        const lineas = pdf.splitTextToSize(firma.sello, columna - 24);
+        pdf.text(lineas, x + columna / 2, y - 8 - (lineas.length - 1) * 10, { align: "center" });
+        pdf.setFont("helvetica", "normal");
+        pdf.setTextColor(...GRIS);
+      }
+      pdf.text(pdf.splitTextToSize(texto, columna - 24), x + columna / 2, y + 12, { align: "center" });
     });
   }
 

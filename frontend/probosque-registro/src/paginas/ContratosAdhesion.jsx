@@ -26,13 +26,15 @@ export default function ContratosAdhesion() {
   const enviados = filas.filter((f) => f.envio).length;
 
   // El mismo modelo de documento sirve para descargar y para enviar: así lo que se ve es lo que llega
-  const documentoDe = (f) =>
+  // firmaComite: al generarlo, el Comité lo firma con la fecha y hora de ese momento
+  const documentoDe = (f, firmaComite = new Date().toISOString()) =>
     contratoDe({
       solicitud: f.solicitud,
       convocatoria: convocatorias.find((c) => c.id === f.convocatoriaId),
       resultado: f,
       contrato: contratoParaEnviar(f, f.solicitud, contratos[f.id], hoyISO()),
       conValidacion: false,
+      firmaComite,
     });
 
   const ejecutar = async (f, accion) => {
@@ -53,7 +55,7 @@ export default function ContratosAdhesion() {
       const archivo = await pdfComoArchivo(documento);
       await enviarContrato(f.id, archivo, documento.folio, f.folioProyecto);
       setAviso({
-        texto: `${f.folioProyecto}: contrato ${documento.folio} enviado a ${f.solicitud.correo} con la notificación de alta en el programa.`,
+        texto: `${f.folioProyecto}: contrato ${documento.folio} firmado por el Comité y enviado a ${f.solicitud.correo} con la notificación de alta en el programa.`,
       });
     });
 
@@ -168,10 +170,10 @@ export default function ContratosAdhesion() {
                             type="button"
                             className={`app-boton ${f.envio ? "" : "app-boton--primario"}`}
                             disabled={trabajando !== null}
-                            aria-label={`Generar y enviar el contrato de ${f.folioProyecto}`}
+                            aria-label={`Generar el contrato firmado de ${f.folioProyecto} y enviarlo`}
                             onClick={() => enviar(f)}
                           >
-                            {ocupado ? "Enviando..." : f.envio ? "Reenviar contrato" : "Generar y enviar contrato"}
+                            {ocupado ? "Enviando..." : f.envio ? "Reenviar contrato firmado" : "Generar contrato firmado"}
                           </button>
                           <button
                             type="button"

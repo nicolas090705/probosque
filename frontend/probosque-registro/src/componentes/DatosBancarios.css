@@ -77,3 +77,8 @@
   gap: 8px;
   align-items: flex-start;
 }
+
+.fc-quien {
+  margin: 8px 0 0;
+  font-size: 1rem;
+}

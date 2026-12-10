@@ -93,11 +93,13 @@ class ExpedienteViewSet(viewsets.GenericViewSet):
         if firma.firmado_el is None:
             archivo = datos.validated_data['contrato']
             archivo.seek(0)  # el correo ya lo leyó hasta el final
+            # El PDF ya trae el sello de firma electrónica del Comité (Contratos de adhesión → "Generar contrato firmado")
             firma.numero, firma.enviado_el = numero, timezone.now()
+            firma.firmado_comite_el = firma.enviado_el
             firma.contrato.save(f'{numero}.pdf', archivo, save=False)
             firma.save()
         solicitud.anotar(
-            f'Contrato de adhesión {numero} enviado a {solicitud.correo}. '
+            f'Contrato de adhesión {numero} firmado por el Comité y enviado a {solicitud.correo}. '
             f'La persona ya forma parte del programa (folio de proyecto {datos.validated_data["folio_proyecto"]}).',
             evento='CONTRATO_ENVIADO',
         )
@@ -607,7 +609,7 @@ class SustitucionViewSet(viewsets.GenericViewSet, mixins.ListModelMixin):
 class FirmaContratoViewSet(viewsets.ViewSet):
     """HU-2.8-01 · La persona beneficiaria consulta y firma su contrato de adhesión (pide su token).
       GET  /api/firma-contrato/mio/    → el contrato enviado y si ya lo firmó (204 si todavía no se le envía)
-      POST /api/firma-contrato/firmar/ → {acepto: true}: lo firma con la fecha y hora de hoy"""
+      POST /api/firma-contrato/firmar/ → {acepto: true, como: TITULAR | SEGUNDA}: lo firma con la fecha y hora de hoy"""
 
     permission_classes = [IsAuthenticated]
 
@@ -618,7 +620,7 @@ class FirmaContratoViewSet(viewsets.ViewSet):
             # Contrato enviado antes de que existiera la firma en línea: se firma sin la copia del PDF
             # La nota del envío dice "Contrato de adhesión CA-MFS-2026-P001 enviado a ..."
             nota = next(h['nota'] for h in solicitud.historial if h.get('evento') == 'CONTRATO_ENVIADO')
-            encontrado = re.search(r'Contrato de adhesión (\S+) enviado', nota)
+            encontrado = re.search(r'Contrato de adhesión (\S+) (?:firmado por el Comité y )?enviado', nota)
             numero = encontrado.group(1) if encontrado else ''
             firma = FirmaContrato.objects.create(solicitud=solicitud, numero=numero)
         return firma
@@ -634,18 +636,27 @@ class FirmaContratoViewSet(viewsets.ViewSet):
     @extend_schema(request=FirmarContratoSerializer, responses=FirmaContratoSerializer)
     @action(detail=False, methods=['post'])
     def firmar(self, request):
-        FirmarContratoSerializer(data=request.data).is_valid(raise_exception=True)
+        datos = FirmarContratoSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        como = datos.validated_data['como']
         firma = self._firma_de(request)
         if firma is None:
             raise ValidationError({'non_field_errors': ['Todavía no se te envía el contrato de adhesión.']})
         with transaction.atomic():
             try:
-                firma.firmar()
+                firma.firmar(como)
             except DjangoValidationError as error:
                 raise ValidationError({'non_field_errors': error.messages})
-            firma.solicitud.anotar(
-                f'La persona beneficiaria firmó en línea el contrato de adhesión {firma.numero} '
-                f'(huella {firma.huella[:12]}…). Falta que la Instancia Ejecutora registre la formalización.',
-                evento='CONTRATO_FIRMADO_BENEFICIARIO',
-            )
+            if como == FirmaContrato.SEGUNDA:
+                firma.solicitud.anotar(
+                    f'La segunda persona beneficiaria ({firma.solicitud.segunda_persona}) firmó en línea el contrato de '
+                    f'adhesión {firma.numero} (huella {firma.huella_segunda[:12]}…).',
+                    evento='CONTRATO_FIRMADO_SEGUNDA',
+                )
+            else:
+                firma.solicitud.anotar(
+                    f'La persona beneficiaria firmó en línea el contrato de adhesión {firma.numero} '
+                    f'(huella {firma.huella[:12]}…). Falta que la Instancia Ejecutora registre la formalización.',
+                    evento='CONTRATO_FIRMADO_BENEFICIARIO',
+                )
         return Response(FirmaContratoSerializer(firma, context={'request': request}).data)

@@ -225,6 +225,15 @@ function EditorFormalizacion({ fila, formalizacion, onCancelar, onGuardada }) {
             <dd>{numeroContrato(fila.folioProyecto)}</dd>
             <dt>Enviado al beneficiario</dt>
             <dd>{fechaLarga(fila.envio.fecha)}</dd>
+            {firma?.firmadoComiteEl && (
+              <>
+                <dt>Firma del Comité</dt>
+                <dd>
+                  Firmado electrónicamente al generarlo,{" "}
+                  {new Date(firma.firmadoComiteEl).toLocaleString("es-MX", { dateStyle: "long", timeStyle: "short" })}
+                </dd>
+              </>
+            )}
             <dt>Firma de la persona beneficiaria</dt>
             <dd>
               {firma?.firmadoEl ? (
@@ -244,6 +253,23 @@ function EditorFormalizacion({ fila, formalizacion, onCancelar, onGuardada }) {
                 "Todavía no firma en línea (puede firmar en la Delegación y subes el contrato escaneado)"
               )}
             </dd>
+            {firma?.segundaPersona && (
+              <>
+                <dt>Firma de la segunda persona beneficiaria</dt>
+                <dd>
+                  {firma.segundaPersona}
+                  {" · "}
+                  {firma.firmadoSegundaEl ? (
+                    <>
+                      <span className="app-etiqueta">Firmado en línea</span>{" "}
+                      {new Date(firma.firmadoSegundaEl).toLocaleString("es-MX", { dateStyle: "long", timeStyle: "short" })}
+                    </>
+                  ) : (
+                    "Todavía no firma en línea"
+                  )}
+                </dd>
+              </>
+            )}
             {formalizacion && (
               <>
                 <dt>Contrato firmado</dt>

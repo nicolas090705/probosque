@@ -12,8 +12,8 @@ const fechaHora = (iso) =>
 export default function FirmaContrato({ solicitudId }) {
   const { leerMiContrato, firmarMiContrato } = useAlmacen();
   const [contrato, setContrato] = useState(undefined); // undefined = cargando · null = aún no se envía
-  const [acepto, setAcepto] = useState(false);
-  const [firmando, setFirmando] = useState(false);
+  const [firmando, setFirmando] = useState(null); // null | "TITULAR" | "SEGUNDA"
+
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -39,15 +39,15 @@ export default function FirmaContrato({ solicitudId }) {
     );
   }
 
-  const firmar = async () => {
-    setFirmando(true);
+  const firmar = async (como) => {
+    setFirmando(como);
     setError("");
     try {
-      setContrato(await firmarMiContrato(solicitudId));
+      setContrato(await firmarMiContrato(solicitudId, como));
     } catch (e) {
       setError(e.message);
     } finally {
-      setFirmando(false);
+      setFirmando(null);
     }
   };
 
@@ -63,6 +63,12 @@ export default function FirmaContrato({ solicitudId }) {
         <dd>{contrato.folioProyecto}</dd>
         <dt>Enviado el</dt>
         <dd>{fechaLarga(contrato.enviadoEl.slice(0, 10))}</dd>
+        {contrato.firmadoComiteEl && (
+          <>
+            <dt>Firma del Comité</dt>
+            <dd>Firmado electrónicamente el {fechaHora(contrato.firmadoComiteEl)}.</dd>
+          </>
+        )}
         {contrato.fechaLimiteFirma && (
           <>
             <dt>Plazo para firmar</dt>
@@ -84,31 +90,71 @@ export default function FirmaContrato({ solicitudId }) {
         <p className="db-nota">Tu contrato te llegó por correo electrónico como archivo PDF. Léelo antes de firmar.</p>
       )}
 
-      {contrato.firmadoEl ? (
+      {vencido && (
+        <p className="app-aviso app-aviso--alerta" role="alert">
+          Ya pasó el plazo para firmar. Puedes firmar, pero la Instancia Ejecutora pedirá la causa justificada del
+          retraso; sin ella procede la baja del programa (RO 8.1.9.2 e).
+        </p>
+      )}
+      {error && <p className="app-aviso app-aviso--alerta" role="alert">{error}</p>}
+
+      <BloqueFirma
+        id="fc-titular"
+        titulo="Persona beneficiaria"
+        firmadoEl={contrato.firmadoEl}
+        huella={contrato.huella}
+        textoBoton="Firmar contrato"
+        textoFirmado="Firmaste tu contrato"
+        firmando={firmando}
+        como="TITULAR"
+        onFirmar={firmar}
+      />
+      {/* RO, requisitos: si designó segunda persona beneficiaria, también firma (desde esta misma cuenta) */}
+      {contrato.segundaPersona && (
+        <BloqueFirma
+          id="fc-segunda"
+          titulo={`Segunda persona beneficiaria · ${contrato.segundaPersona}`}
+          firmadoEl={contrato.firmadoSegundaEl}
+          huella={contrato.huellaSegunda}
+          textoBoton="Firmar como segunda persona beneficiaria"
+          textoFirmado="La segunda persona beneficiaria firmó"
+          firmando={firmando}
+          como="SEGUNDA"
+          onFirmar={firmar}
+        />
+      )}
+    </section>
+  );
+}
+
+// Una firma: su casilla de "Leí y acepto" y su botón; ya firmada, la fecha y la constancia (huella)
+function BloqueFirma({ id, titulo, firmadoEl, huella, textoBoton, textoFirmado, firmando, como, onFirmar }) {
+  const [acepto, setAcepto] = useState(false);
+  return (
+    <div className="fc-firma" role="group" aria-labelledby={id}>
+      <h3 className="fc-quien" id={id}>{titulo}</h3>
+      {firmadoEl ? (
         <p className="app-aviso" role="status">
-          Firmaste tu contrato el {fechaHora(contrato.firmadoEl)}. La Instancia Ejecutora ya lo ve como firmado y
-          registrará la formalización con la fecha límite de tus obligaciones.
+          {textoFirmado} el {fechaHora(firmadoEl)}. La Instancia Ejecutora ya lo ve como firmado.
           <br />
-          <small>Constancia de firma (huella SHA-256): <code>{contrato.huella}</code></small>
+          <small>Constancia de firma (huella SHA-256): <code>{huella}</code></small>
         </p>
       ) : (
-        <div className="fc-firma">
-          {vencido && (
-            <p className="app-aviso app-aviso--alerta" role="alert">
-              Ya pasó el plazo para firmar. Puedes firmar, pero la Instancia Ejecutora pedirá la causa justificada
-              del retraso; sin ella procede la baja del programa (RO 8.1.9.2 e).
-            </p>
-          )}
+        <>
           <label className="fc-acepto">
             <input type="checkbox" checked={acepto} onChange={(e) => setAcepto(e.target.checked)} />
             Leí el contrato de adhesión y acepto sus términos y las obligaciones de las Reglas de Operación.
           </label>
-          {error && <p className="app-aviso app-aviso--alerta" role="alert">{error}</p>}
-          <button type="button" className="app-boton app-boton--primario" disabled={!acepto || firmando} onClick={firmar}>
-            {firmando ? "Firmando..." : "Firmar contrato"}
+          <button
+            type="button"
+            className="app-boton app-boton--primario"
+            disabled={!acepto || firmando !== null}
+            onClick={() => onFirmar(como)}
+          >
+            {firmando === como ? "Firmando..." : textoBoton}
           </button>
-        </div>
+        </>
       )}
-    </section>
+    </div>
   );
 }

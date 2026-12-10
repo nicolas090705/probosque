@@ -45,6 +45,8 @@ export default function ReportesCumplimiento({ solicitudId }) {
   const periodos = mensual ? periodosPendientes(firmadoEl, fechaLimite, hoyISO(), enviados) : [];
   const tieneFinal = reportes.some((r) => r.tipo === "FINAL");
   const faltaEntregable = tipos.includes("ENTREGABLE") && !reportes.some((r) => r.tipo === "ENTREGABLE");
+  // El informe final va al último: primero todos los mensuales (o, en MFS, el entregable). Django lo vuelve a revisar
+  const puedeFinal = !tieneFinal && periodos.length === 0 && !faltaEntregable;
 
   const abrir = () => {
     const tipo = periodos.length ? "PERIODICO" : faltaEntregable ? "ENTREGABLE" : "FINAL";
@@ -115,6 +117,16 @@ export default function ReportesCumplimiento({ solicitudId }) {
         <button type="button" className="app-boton app-boton--primario" onClick={abrir}>Enviar un reporte</button>
       )}
       {!puedeEnviar && <p className="rc-vacio">Ya enviaste todos tus reportes y tu informe final.</p>}
+      {!tieneFinal && !puedeFinal && (
+        <p className="rc-vacio">
+          El informe final se envía al último:{" "}
+          {periodos.length > 0
+            ? `te ${periodos.length === 1 ? "falta el reporte mensual de" : "faltan los reportes mensuales de"} ${periodos
+                .map(mesLargo)
+                .join(", ")}.`
+            : "primero envía el entregable de tu concepto aprobado."}
+        </p>
+      )}
       {faltaEntregable && (
         <p className="rc-vacio">
           Manejo Forestal no pide reportes mensuales: envía el entregable de tu concepto (bitácora o autorización del
@@ -130,7 +142,7 @@ export default function ReportesCumplimiento({ solicitudId }) {
               <select id="rc-tipo" value={datos.tipo} onChange={(e) => setDatos({ ...datos, tipo: e.target.value })}>
                 {periodos.length > 0 && <option value="PERIODICO">Reporte mensual</option>}
                 {faltaEntregable && <option value="ENTREGABLE">{TITULO.ENTREGABLE}</option>}
-                {!tieneFinal && <option value="FINAL">Informe final de actividades</option>}
+                {puedeFinal && <option value="FINAL">Informe final de actividades</option>}
               </select>
             </div>
             {datos.tipo === "PERIODICO" && (

@@ -116,6 +116,8 @@ class Ministracion(models.Model):
     def soportes_faltantes(self):
         """Soportes requeridos que todavía no se adjuntan (nombres para mostrar)."""
         tipos = set(self.soportes.values_list('tipo', flat=True))
+        if entregable_de_la_persona(self.solicitud):
+            tipos.add(SoporteMinistracion.Tipo.ENTREGABLE)  # lo envió la persona: ya está en el expediente
         return [SoporteMinistracion.Tipo(t).label for t in soportes_requeridos(self) if t not in tipos]
 
     def revisar_turno(self):
@@ -212,6 +214,8 @@ class SoporteMinistracion(models.Model):
         SOLICITUD_CHEQUE = 'SOLICITUD_CHEQUE', 'Solicitud de cheque o de transferencia'
         RECIBO = 'RECIBO', 'Recibo firmado por la persona beneficiaria'
         ENTREGABLE = 'ENTREGABLE', 'Entregable de la ministración'
+        # RO MFS 10.1.1 l): los núcleos agrarios entregan además el contrato con su prestador de servicios técnicos
+        CONTRATO_SERVICIOS = 'CONTRATO_SERVICIOS', 'Contrato de prestación de servicios técnicos firmado y sellado'
         OTRO = 'OTRO', 'Otro soporte'
 
     ministracion = models.ForeignKey(Ministracion, on_delete=models.CASCADE, related_name='soportes')
@@ -232,12 +236,26 @@ class SoporteMinistracion(models.Model):
 
 
 def soportes_requeridos(ministracion):
-    """Tipos de soporte que pide cada ministración. En MFS la segunda pide además su entregable:
-    la bitácora para autorizar el Programa de Manejo (ETF) o la solicitud de auditoría (FSC), RO MFS 7.2."""
+    """Tipos de soporte que pide cada ministración. En MFS:
+      · la primera, si es núcleo agrario, el contrato de prestación de servicios técnicos firmado y sellado
+        (RO MFS 10.1.1 l: el recurso se entrega "una vez que cuente con el Contrato de Adhesión y en su caso el
+        contrato de Prestación de Servicios Técnicos ... (en caso de núcleos agrarios)");
+      · la segunda, su entregable: la bitácora para autorizar el Programa de Manejo (ETF) o la solicitud de
+        auditoría (FSC), RO MFS 7.2 y 10.1.1 m)."""
     tipos = [SoporteMinistracion.Tipo.SOLICITUD_CHEQUE, SoporteMinistracion.Tipo.RECIBO]
-    if ministracion.solicitud.convocatoria.programa.clave == PROGRAMA_MFS and ministracion.numero > 1:
-        tipos.append(SoporteMinistracion.Tipo.ENTREGABLE)
+    solicitud = ministracion.solicitud
+    if solicitud.convocatoria.programa.clave == PROGRAMA_MFS:
+        if ministracion.numero == 1 and solicitud.tipo_persona == 'Núcleo Agrario':
+            tipos.append(SoporteMinistracion.Tipo.CONTRATO_SERVICIOS)
+        if ministracion.numero > 1:
+            tipos.append(SoporteMinistracion.Tipo.ENTREGABLE)
     return tipos
+
+
+def entregable_de_la_persona(solicitud):
+    """El entregable que la persona beneficiaria ya envió desde su cuenta (HU-3.1-01), o None. Vale como soporte
+    de la segunda ministración: así no hay que volver a subir el mismo documento."""
+    return solicitud.reportes.filter(tipo=Reporte.Tipo.ENTREGABLE).first()
 
 
 def total_pagado(solicitud):

@@ -347,8 +347,12 @@ class FirmaContrato(models.Model):
     numero = models.CharField(max_length=40)
     contrato = models.FileField(upload_to='contratos/enviados/%Y/', blank=True)  # vacío en contratos enviados antes
     enviado_el = models.DateTimeField(default=timezone.now)
-    firmado_el = models.DateTimeField(null=True, blank=True)
+    firmado_comite_el = models.DateTimeField(null=True, blank=True)  # el contrato se genera ya firmado por el Comité
+    firmado_el = models.DateTimeField(null=True, blank=True)  # firma de la persona beneficiaria
     huella = models.CharField(max_length=64, blank=True)
+    # Segunda persona beneficiaria (si la designó): firma desde la misma cuenta, con su propio botón
+    firmado_segunda_el = models.DateTimeField(null=True, blank=True)
+    huella_segunda = models.CharField(max_length=64, blank=True)
 
     class Meta:
         verbose_name = 'firma de contrato'
@@ -357,20 +361,31 @@ class FirmaContrato(models.Model):
     def __str__(self):
         return f'Firma del contrato {self.numero}'
 
-    def firmar(self):
-        """La persona beneficiaria firma. Lanza ValidationError si no se puede."""
+    TITULAR, SEGUNDA = 'TITULAR', 'SEGUNDA'
+
+    def firmar(self, como=TITULAR):
+        """Firma la persona beneficiaria (TITULAR) o la segunda persona beneficiaria (SEGUNDA), en cualquier orden.
+        Lanza ValidationError si no se puede."""
         if self.solicitud.estado != Solicitud.Estado.BENEFICIARIO:
             raise ValidationError('Solo las personas beneficiarias firman el contrato de adhesión.')
-        if self.firmado_el:
-            raise ValidationError(f'Ya firmaste tu contrato el {timezone.localtime(self.firmado_el):%d/%m/%Y a las %H:%M}.')
-        self.firmado_el = timezone.now()
+        segunda = como == self.SEGUNDA
+        if segunda and not self.solicitud.segunda_persona:
+            raise ValidationError('La solicitud no tiene segunda persona beneficiaria designada.')
+        campo_fecha, campo_huella = ('firmado_segunda_el', 'huella_segunda') if segunda else ('firmado_el', 'huella')
+        anterior = getattr(self, campo_fecha)
+        if anterior:
+            quien = 'La segunda persona beneficiaria ya firmó' if segunda else 'Ya firmaste tu contrato'
+            raise ValidationError(f'{quien} el {timezone.localtime(anterior):%d/%m/%Y a las %H:%M}.')
+        momento = timezone.now()
         contenido = b''
         if self.contrato:
             with self.contrato.open('rb') as archivo:
                 contenido = archivo.read()
-        sello = f'{self.solicitud.folio}|{self.numero}|{self.firmado_el.isoformat()}'.encode()
-        self.huella = hashlib.sha256(contenido + sello).hexdigest()
-        self.save(update_fields=['firmado_el', 'huella'])
+        # La huella incluye quién firma: así la de la titular y la de la segunda persona son distintas
+        sello = f'{self.solicitud.folio}|{self.numero}|{como}|{momento.isoformat()}'.encode()
+        setattr(self, campo_fecha, momento)
+        setattr(self, campo_huella, hashlib.sha256(contenido + sello).hexdigest())
+        self.save(update_fields=[campo_fecha, campo_huella])
 
 
 class Formalizacion(models.Model):

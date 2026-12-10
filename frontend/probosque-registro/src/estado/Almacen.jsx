@@ -119,8 +119,12 @@ function firmaContratoDesdeApi(f) {
     folioProyecto: f.folio_proyecto,
     contratoUrl: f.contrato || null, // vacío en contratos enviados antes de la firma en línea
     enviadoEl: f.enviado_el,
-    firmadoEl: f.firmado_el, // fecha y hora (ISO) o null
+    firmadoComiteEl: f.firmado_comite_el, // el Comité lo firma al generarlo (null en contratos anteriores)
+    firmadoEl: f.firmado_el, // firma de la persona: fecha y hora (ISO) o null
     huella: f.huella,
+    segundaPersona: f.segunda_persona ?? "", // "" si no designó segunda persona beneficiaria
+    firmadoSegundaEl: f.firmado_segunda_el ?? null,
+    huellaSegunda: f.huella_segunda ?? "",
     fechaLimiteFirma: f.fecha_limite_firma,
   };
 }
@@ -554,9 +558,10 @@ export function ProveedorAlmacen({ children }) {
     async leerMiContrato() {
       return firmaContratoDesdeApi(await pedir("/firma-contrato/mio/", { conToken: true }));
     },
-    async firmarMiContrato(solicitudId) {
+    // como: "TITULAR" (la persona beneficiaria) o "SEGUNDA" (la segunda persona beneficiaria)
+    async firmarMiContrato(solicitudId, como = "TITULAR") {
       const firma = firmaContratoDesdeApi(
-        await pedir("/firma-contrato/firmar/", { metodo: "POST", datos: { acepto: true }, conToken: true })
+        await pedir("/firma-contrato/firmar/", { metodo: "POST", datos: { acepto: true, como }, conToken: true })
       );
       actualizar(await pedir(`/solicitudes/${solicitudId}/`)); // la firma queda en el historial
       return firma;

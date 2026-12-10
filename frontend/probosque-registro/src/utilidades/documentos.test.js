@@ -3,7 +3,7 @@ import { formularioDePrograma } from "../datos/camposFormulario";
 import { delegacionDeMunicipio, MUNICIPIOS, MUNICIPIOS_POR_DELEGACION } from "../datos/municipios";
 import { DELEGACIONES } from "../datos/catalogos";
 import { CUENTAS_DEMO, ROLES, seccionesDe } from "../datos/usuarios";
-import { acuseDe, dictamenDe, segundaPersonaDe } from "./documentos";
+import { acuseDe, contratoDe, dictamenDe, segundaPersonaDe } from "./documentos";
 
 const respuestas = {
   nombres: "María",
@@ -113,5 +113,24 @@ describe("pantallas por rol", () => {
   it("hay una cuenta de ventanilla por cada delegación", () => {
     const delegaciones = CUENTAS_DEMO.filter((c) => c.rol === ROLES.DELEGACION).map((c) => c.delegacion);
     expect(delegaciones.sort()).toEqual([...DELEGACIONES].sort());
+  });
+});
+
+describe("contrato de adhesión firmado por el Comité", () => {
+  const resultado = { folioProyecto: "RHF-2026-P001", monto: 10000, ejercicio: "2026" };
+  const contrato = { numero: "CA-RHF-2026-P001", superficie: 5, fundamento: "RO", generadoEl: "2026-12-09" };
+
+  it("lleva el sello de firma del Comité cuando se genera firmado", () => {
+    const firmado = contratoDe({ solicitud, convocatoria, resultado, contrato, conValidacion: false, firmaComite: "2026-12-09T16:30:00Z" });
+    const comite = firmado.firmas.at(-1);
+    expect(comite.texto).toBe("PROBOSQUE · Comité de Admisión y Seguimiento");
+    expect(comite.sello).toMatch(/^Firmado electrónicamente\n9 de diciembre de 2026/);
+    expect(firmado.firmas[0]).toBe("Persona beneficiaria"); // la persona firma después, en su cuenta
+    expect(firmado.pie).toMatch(/firmado electrónicamente por el Comité/);
+  });
+
+  it("sin firmaComite el renglón queda vacío", () => {
+    const borrador = contratoDe({ solicitud, convocatoria, resultado, contrato });
+    expect(borrador.firmas.at(-1)).toBe("PROBOSQUE · Comité de Admisión y Seguimiento");
   });
 });

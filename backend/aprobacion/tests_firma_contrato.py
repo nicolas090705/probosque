@@ -32,6 +32,7 @@ class FirmaContratoTests(BaseSeguimiento):
         self.assertEqual(mio['numero'], 'CA-PEG-2026-P001')
         self.assertTrue(mio['contrato'].endswith('.pdf'))
         self.assertIsNone(mio['firmado_el'])
+        self.assertIsNotNone(mio['firmado_comite_el'])  # se generó ya firmado por el Comité
 
         self.assertIn('aceptas', str(self.firmar(acepto=False).data))
         r = self.firmar()
@@ -59,3 +60,34 @@ class FirmaContratoTests(BaseSeguimiento):
         self.entrar_como_beneficiario()
         self.assertEqual(self.client.get('/api/firma-contrato/mio/').data['numero'], 'CA-VIEJO-1')
         self.assertEqual(self.firmar().status_code, 200)
+
+
+class SegundaPersonaFirmaTests(BaseSeguimiento):
+    def test_la_segunda_persona_firma_con_su_propio_boton(self):
+        self.solicitud.datos_programa = {'segundaPersonaNombres': 'Juana Pérez López'}
+        self.solicitud.save(update_fields=['datos_programa'])
+        self.solicitud.anotar('Contrato de adhesión CA-X-1 enviado a p@correo.mx.', evento='CONTRATO_ENVIADO')
+        self.entrar_como_beneficiario()
+        self.assertEqual(self.client.get('/api/firma-contrato/mio/').data['segunda_persona'], 'Juana Pérez López')
+
+        firmar = lambda como: self.client.post('/api/firma-contrato/firmar/', {'acepto': True, 'como': como}, format='json')
+        r = firmar('SEGUNDA')  # puede firmar antes que la titular
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertIsNotNone(r.data['firmado_segunda_el'])
+        self.assertIsNone(r.data['firmado_el'])
+        self.assertIn('segunda persona beneficiaria ya firmó', str(firmar('SEGUNDA').data))
+        r = firmar('TITULAR')
+        self.assertNotEqual(r.data['huella'], r.data['huella_segunda'])
+        self.assertIn('CONTRATO_FIRMADO_SEGUNDA', self.eventos())
+
+    def test_sin_segunda_persona_no_hay_segunda_firma(self):
+        self.solicitud.anotar('Contrato de adhesión CA-X-2 enviado a p@correo.mx.', evento='CONTRATO_ENVIADO')
+        self.entrar_como_beneficiario()
+        self.assertEqual(self.client.get('/api/firma-contrato/mio/').data['segunda_persona'], '')
+        r = self.client.post('/api/firma-contrato/firmar/', {'acepto': True, 'como': 'SEGUNDA'}, format='json')
+        self.assertIn('no tiene segunda persona', str(r.data))
+
+    def test_nucleo_agrario_usa_al_integrante_del_comisariado(self):
+        self.solicitud.datos_programa = {'segundaPersonaCargo': 'Tesorero(a)', 'tesoreroNombres': 'Pedro',
+                                         'tesoreroPrimerApellido': 'Ruiz', 'tesoreroSegundoApellido': ''}
+        self.assertEqual(self.solicitud.segunda_persona, 'Pedro Ruiz · Tesorero(a)')

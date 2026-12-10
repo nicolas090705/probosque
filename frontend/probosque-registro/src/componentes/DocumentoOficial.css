@@ -157,3 +157,18 @@
   .app-pagina { padding: 0; max-width: none; }
   .doc-hoja { max-width: none; padding: 0; border: 0; box-shadow: none; }
 }
+
+/* Firma electrónica: el sello va sobre el renglón, donde iría la firma a mano */
+.doc-firmada {
+  position: relative;
+}
+
+.doc-sello {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  font-weight: 700;
+  color: var(--pino);
+  white-space: pre-line;
+}
