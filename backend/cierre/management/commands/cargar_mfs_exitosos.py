@@ -1,29 +1,26 @@
 # Carga 10 expedientes de Manejo Forestal Sustentable que recorrieron TODO el programa con éxito:
 # registro → cotejo → dictámenes técnico y jurídico favorables → listado definitivo del Comité → contrato
-# enviado y formalizado → datos bancarios → ministraciones pagadas → reportes e informe final → inspección
-# del área técnica → verificación final firmada → cierre CONCLUIDO → Padrón Único → certificado entregado.
+# enviado y formalizado → datos bancarios → ministraciones pagadas → reportes e informe final → evaluación
+# de gabinete del área técnica → cierre CONCLUIDO → Padrón Único → certificado entregado.
+# MFS no tiene visitas de campo (decisión del equipo): ni inspección de campo ni verificación técnica final.
 #
 #   docker compose exec backend python manage.py cargar_mfs_exitosos
 #
 # Usa la convocatoria MFS 2026 (la del comando convocatoria_mfs) y agrega las filas a su listado definitivo.
 # No borra nada. Si ya se cargaron (mismos correos), no hace nada. Son datos de prueba: correos @ejemplo.mx.
 # Se guarda directo en la base (sin pasar por la API) para poder poner las fechas reales del ciclo 2026.
-import hashlib
-import hmac
-from datetime import date, datetime, time, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from math import cos, radians, sqrt
 
-from django.conf import settings
 from django.contrib.gis.geos import MultiPolygon, Point, Polygon
 from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
-from django.utils import timezone
 
 from aprobacion import criterios_mfs
 from aprobacion.models import Contrato, CuentaBancaria, Dictamen, Formalizacion, Listado, hectareas
-from cierre.models import Certificado, Cierre, VerificacionFinal
+from cierre.models import Certificado, Cierre
 from finanzas.models import Ministracion, SoporteMinistracion
 from registro.apoyos import (
     DTU, FSC_CUSTODIA, FSC_MANEJO, FSC_MANT_MANEJO, MADERABLE, NO_MADERABLE, PMF_COMBINADO, PREVENTIVO,
@@ -69,25 +66,12 @@ PAGO_1 = date(2026, 7, 15)
 PAGO_2 = date(2026, 10, 20)
 INFORME_FINAL = date(2026, 11, 20)
 INSPECCION = date(2026, 11, 24)
-VERIFICACION = date(2026, 11, 26)
 CIERRE = date(2026, 12, 1)
 PADRON = date(2026, 12, 2)
 CERT_FIRMA = date(2026, 12, 3)
 CERT_ENTREGA = date(2026, 12, 4)
 
 DOCUMENTOS = ['acreditaPropiedad', 'identificacionOficial', 'curp', 'oficioAprovechamiento']
-COMPROMISOS = [
-    'Suscribir en tiempo y forma este contrato, en apego a los tiempos establecidos en la Convocatoria.',
-    'Cumplir con el clausulado de este contrato y realizar las actividades especificadas en él.',
-    'Utilizar el recurso económico exclusivamente para los fines para los que fue otorgado.',
-    'Aceptar y otorgar todas las facilidades al personal de PROBOSQUE para las visitas de verificación en campo.',
-    'Reintegrar a la cuenta bancaria de PROBOSQUE los recursos recibidos y no aplicados, una vez que se le notifique.',
-    'Cuidar el desarrollo del proyecto hasta su finalización y cumplir las condiciones que dieron origen a su elegibilidad.',
-    'Estudios Técnicos Forestales: presentar copia de la Bitácora para la autorización del Programa de Manejo '
-    'Forestal o, en su caso, del resolutivo respectivo.',
-    'Certificación FSC: presentar la solicitud de auditoría o el plan de auditoría; en el mantenimiento, la '
-    'solicitud de la auditoría anual a la casa certificadora.',
-]
 
 
 def pdf(titulo):
@@ -259,23 +243,16 @@ class Command(BaseCommand):
         Reporte.objects.create(solicitud=s, tipo=Reporte.Tipo.FINAL, enviado_el=INFORME_FINAL,
                                actividades='Se concluyeron los estudios y entregables comprometidos en el contrato.',
                                archivo=archivo(f'informe_final_{s.folio}.pdf', f'Informe final {s.folio}'))
-        Inspeccion.objects.create(solicitud=s, modalidad='CAMPO', obligacion='FINAL', fecha=INSPECCION, resultado='CUMPLE',
-                                  observaciones='Se constató la conclusión de los entregables.', registrada_el=INSPECCION,
+        Inspeccion.objects.create(solicitud=s, modalidad='GABINETE', obligacion='FINAL', fecha=INSPECCION, resultado='CUMPLE',
+                                  observaciones='Se revisaron los entregables y el informe final: concluidos.', registrada_el=INSPECCION,
                                   formato=archivo(f'FO-PB-509-A_{s.folio}.pdf', f'FO-PB-509-A {s.folio}'))
         historial += [
             nota(INFORME_FINAL, 'BENEFICIARIO', 'La persona beneficiaria envió su reporte final de actividades.', 'REPORTE_ENVIADO'),
-            nota(INSPECCION, 'BENEFICIARIO', f'El área técnica registró una evaluación de campo de las obligaciones finales el '
+            nota(INSPECCION, 'BENEFICIARIO', f'El área técnica registró una evaluación de gabinete de las obligaciones finales el '
                  f'{INSPECCION:%d/%m/%Y}: cumple.', 'INSPECCION_REGISTRADA'),
         ]
 
-        # Módulo 5 · verificación final firmada, cierre, padrón y certificado entregado
-        compromisos = [{'texto': c, 'cumplido': True} for c in COMPROMISOS]
-        v = VerificacionFinal(solicitud=s, fecha=VERIFICACION, compromisos=compromisos, resultado='CUMPLE',
-                              firmante='Ing. Patricia Morales Vega', cargo=f'Jefa de la Delegación Regional Forestal {delegacion}',
-                              acta=archivo(f'acta_verificacion_{s.folio}.pdf', f'Acta de verificacion final {s.folio}'))
-        v.firmada_el = timezone.make_aware(datetime.combine(VERIFICACION, time(13, 30)))
-        v.sello = hmac.new(settings.SECRET_KEY.encode(), v._contenido(), hashlib.sha256).hexdigest()  # como firmar(), con la fecha real
-        v.save()
+        # Módulo 5 · cierre, padrón y certificado entregado (sin verificación en campo)
         Cierre.objects.create(solicitud=s, resultado='CONCLUIDO', padron_enviado_el=PADRON,
                               observaciones='Cumplió todos los compromisos del contrato de adhesión.')
         Cierre.objects.filter(pk=s.pk).update(cerrado_el=CIERRE)  # cerrado_el no es editable: se ajusta después
@@ -285,8 +262,6 @@ class Command(BaseCommand):
         )
         Certificado.objects.filter(pk=s.pk).update(generado_el=PADRON, enviado_el=CERT_ENTREGA)
         historial += [
-            nota(VERIFICACION, 'BENEFICIARIO', f'La Delegación Regional firmó la verificación técnica final (visita del '
-                 f'{VERIFICACION:%d/%m/%Y}): cumple sus compromisos. Firma: {v.firmante}, {v.cargo}.', 'VERIFICACION_FINAL'),
             nota(CIERRE, 'BENEFICIARIO', 'La Instancia Ejecutora cerró el expediente: concluido satisfactoriamente.', 'EXPEDIENTE_CERRADO'),
             nota(PADRON, 'BENEFICIARIO', 'Los datos finales se enviaron al Padrón Único del Gobierno del Estado de México.', 'PADRON_ENVIADO'),
             nota(PADRON, 'BENEFICIARIO', f'Se generó el certificado de graduación {certificado.numero}.', 'CERTIFICADO_GENERADO'),

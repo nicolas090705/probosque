@@ -223,6 +223,10 @@ class Inspeccion(models.Model):
             raise ValidationError('Ya se verificó el cumplimiento final de este apoyo; no se registran más evaluaciones.')
 
         errores = {}
+        if self.modalidad == self.Modalidad.CAMPO and self.solicitud.convocatoria.programa.clave == PROGRAMA_MFS:
+            # Decisión del equipo: Manejo Forestal Sustentable no tiene visitas de campo; se revisa en gabinete
+            # (reportes y entregables)
+            errores['modalidad'] = 'En Manejo Forestal Sustentable no hay visitas de campo: registra la evaluación de gabinete.'
         if self.fecha:
             if self.fecha > timezone.localdate():
                 errores['fecha'] = 'La fecha de la evaluación no puede ser posterior a hoy.'

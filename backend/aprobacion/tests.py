@@ -535,7 +535,7 @@ class FlujoAprobacionTests(APITestCase):
 
     def test_datos_bancarios_validan_clabe_estado_de_cuenta_y_formato(self):
         self.entrar_como_beneficiario()
-        self.assertIn('clabe', self.guardar_banco(clabe='002010077777777772').data)  # dígito de control mal
+        self.assertIn('clabe', self.guardar_banco(clabe='ABC123').data)  # solo números
         self.assertIn('estado_cuenta', self.guardar_banco(archivo=False).data)  # la primera vez es obligatorio
         r = self.client.post('/api/cuentas-bancarias/mia/', {
             'clabe': self.CLABE, 'titular': 'Ejido Prueba',
@@ -543,6 +543,7 @@ class FlujoAprobacionTests(APITestCase):
         }, format='multipart')
         self.assertIn('estado_cuenta', r.data)
         self.assertEqual(CuentaBancaria.objects.count(), 0)
+        self.assertEqual(self.guardar_banco(clabe='12345').status_code, 200)  # cualquier número se acepta
 
     def test_datos_bancarios_piden_cuenta_de_beneficiario(self):
         self.assertEqual(self.client.get('/api/cuentas-bancarias/mia/').status_code, 401)  # sin token

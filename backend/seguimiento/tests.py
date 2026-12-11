@@ -268,3 +268,28 @@ class ValePlantaRestauracionTests(BaseSeguimiento):
         }, format='multipart')
         self.assertEqual(r.status_code, 201, r.data)
         self.assertEqual(r.data['fecha_limite'], sumar_dias_habiles(self.hoy, 15).isoformat())
+
+
+class ManejoForestalSinVisitasDeCampoTests(BaseSeguimiento):
+    """Decisión del equipo: Manejo Forestal Sustentable no tiene visitas de campo."""
+    programa = 'manejo-forestal'
+
+    def registrar(self, modalidad):
+        return self.client.post('/api/inspecciones/', {
+            'solicitud': self.solicitud.id, 'modalidad': modalidad, 'obligacion': 'INTERMEDIA',
+            'fecha': self.hoy.isoformat(), 'resultado': 'CUMPLE',
+        }, format='multipart')
+
+    def test_solo_evaluaciones_de_gabinete(self):
+        self.formalizar()
+        r = self.registrar('CAMPO')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('no hay visitas de campo', str(r.data))
+        self.assertEqual(self.registrar('GABINETE').status_code, 201)
+
+    def test_sin_verificacion_final_en_el_expediente(self):
+        from cierre.models import expediente_de, motivo_sin_verificacion
+        self.formalizar()
+        self.assertIn('no tiene verificación en campo', motivo_sin_verificacion(self.solicitud))
+        documentos = [p['documento'] for p in expediente_de(self.solicitud)]
+        self.assertNotIn('Verificación técnica final firmada', documentos)

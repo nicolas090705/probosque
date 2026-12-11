@@ -213,10 +213,11 @@ export function obligacionesDe(programa) {
     "Suscribir en tiempo y forma este contrato, en apego a los tiempos establecidos en la Convocatoria.",
     "Cumplir con el clausulado de este contrato y realizar las actividades especificadas en él.",
     "Utilizar el recurso económico exclusivamente para los fines para los que fue otorgado.",
-    "Aceptar y otorgar todas las facilidades al personal de PROBOSQUE para las visitas de verificación en campo.",
     "Reintegrar a la cuenta bancaria de PROBOSQUE los recursos recibidos y no aplicados, una vez que se le notifique.",
   ];
-  if (programa !== "manejo-forestal") return [...comunes, ...(OBLIGACIONES_PROPIAS[programa] ?? [])];
+  // Manejo Forestal Sustentable no tiene visitas de campo (decisión del equipo)
+  const visitas = "Aceptar y otorgar todas las facilidades al personal de PROBOSQUE para las visitas de verificación en campo.";
+  if (programa !== "manejo-forestal") return [...comunes.slice(0, 3), visitas, ...comunes.slice(3), ...(OBLIGACIONES_PROPIAS[programa] ?? [])];
   return [
     ...comunes,
     "Cuidar el desarrollo del proyecto hasta su finalización y cumplir las condiciones que dieron origen a su elegibilidad.",

@@ -49,6 +49,8 @@ export default function VerificacionFinal() {
 
   // Solo los expedientes de esta delegación con el contrato ya formalizado; primero los que faltan
   const filas = beneficiariosDe(convocatorias, solicitudes)
+    // Manejo Forestal Sustentable no tiene verificación en campo: no aparece aquí
+    .filter((f) => f.programa !== "manejo-forestal")
     .filter((f) => estaFormalizada(f.solicitud) && (!usuario?.delegacion || f.delegacion === usuario.delegacion))
     .sort((a, b) => Number(verificaciones[a.id]?.resultado === "CUMPLE") - Number(verificaciones[b.id]?.resultado === "CUMPLE"));
   const cumplen = filas.filter((f) => verificaciones[f.id]?.resultado === "CUMPLE").length;
