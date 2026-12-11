@@ -29,7 +29,7 @@ from .models import (
 from .notificaciones import avisar_alta_beneficiario, avisar_faltantes, enviar_contrato
 from .serializers import (
     AprobarListadoSerializer, BorradorListadoSerializer, ContratoSerializer, CuentaBancariaSerializer,
-    DiagnosticoTecnicoSerializer, FirmaContratoSerializer, FirmarContratoSerializer, RegistrarDiagnosticoSerializer,
+    ContratoFirmadoSerializer, DiagnosticoTecnicoSerializer, FirmaContratoSerializer, FirmarContratoSerializer, RegistrarDiagnosticoSerializer,
     DatosBancariosSerializer, DictamenSerializer, FormalizacionSerializer, RegistrarFormalizacionSerializer,
     EnvioContratoSerializer, EvaluarPrioridadSerializer, FaltantesSerializer, GenerarContratoSerializer, ImportarListadoSerializer,
     ListadoSerializer, ReabrirListadoSerializer, SustitucionSerializer, ValidarContratoSerializer,
@@ -114,6 +114,7 @@ class ExpedienteViewSet(viewsets.GenericViewSet):
             # El PDF ya trae el sello de firma electrónica del Comité (Contratos de adhesión → "Generar contrato firmado")
             firma.numero, firma.enviado_el = numero, timezone.now()
             firma.firmado_comite_el = firma.enviado_el
+            firma.modelo = datos.validated_data.get('modelo')
             firma.contrato.save(f'{numero}.pdf', archivo, save=False)
             firma.save()
         solicitud.anotar(
@@ -670,9 +671,10 @@ class FormalizacionViewSet(viewsets.ViewSet):
             formalizacion.contrato_firmado = d['contrato_firmado']
         elif not formalizacion.contrato_firmado:
             # La persona lo firmó en su cuenta: el contrato firmado es el PDF que se le envió
+            # (el que lleva su sello electrónico si existe; si no, el PDF que se le envió)
             firma = FirmaContrato.objects.filter(solicitud=solicitud, firmado_el__isnull=False).exclude(contrato='').first()
             if firma:
-                formalizacion.contrato_firmado = firma.contrato.name
+                formalizacion.contrato_firmado = (firma.contrato_firmado or firma.contrato).name
         formalizacion.registrada_el = timezone.localdate()
         try:
             formalizacion.full_clean()  # campos obligatorios + Formalizacion.clean()
@@ -809,7 +811,8 @@ class SustitucionViewSet(viewsets.GenericViewSet, mixins.ListModelMixin):
 class FirmaContratoViewSet(viewsets.ViewSet):
     """HU-2.8-01 · La persona beneficiaria consulta y firma su contrato de adhesión (pide su token).
       GET  /api/firma-contrato/mio/    → el contrato enviado y si ya lo firmó (204 si todavía no se le envía)
-      POST /api/firma-contrato/firmar/ → {acepto: true, como: TITULAR | SEGUNDA}: lo firma con la fecha y hora de hoy"""
+      POST /api/firma-contrato/firmar/ → {acepto: true, como: TITULAR | SEGUNDA}: lo firma con la fecha y hora de hoy
+      POST /api/firma-contrato/pdf/    → multipart {archivo}: el PDF con los sellos de quienes ya firmaron"""
 
     permission_classes = [IsAuthenticated]
 
@@ -859,4 +862,19 @@ class FirmaContratoViewSet(viewsets.ViewSet):
                     f'(huella {firma.huella[:12]}…). Falta que la Instancia Ejecutora registre la formalización.',
                     evento='CONTRATO_FIRMADO_BENEFICIARIO',
                 )
+        return Response(FirmaContratoSerializer(firma, context={'request': request}).data)
+
+    @extend_schema(request=ContratoFirmadoSerializer, responses=FirmaContratoSerializer)
+    @action(detail=False, methods=['post'])
+    def pdf(self, request):
+        """Después de firmar, React vuelve a generar el contrato (con el modelo que guardó el Comité) con el sello
+        electrónico de la persona y lo sube aquí. Cada firma nueva reemplaza al anterior: el último tiene todas."""
+        datos = ContratoFirmadoSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        firma = self._firma_de(request)
+        if firma is None or not (firma.firmado_el or firma.firmado_segunda_el):
+            raise ValidationError({'non_field_errors': ['Primero firma el contrato de adhesión.']})
+        if firma.contrato_firmado:
+            firma.contrato_firmado.delete(save=False)
+        firma.contrato_firmado.save(f'{firma.numero or firma.solicitud.folio}_firmado.pdf', datos.validated_data['archivo'])
         return Response(FirmaContratoSerializer(firma, context={'request': request}).data)

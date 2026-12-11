@@ -7,7 +7,6 @@ from django.core.exceptions import ObjectDoesNotExist, ValidationError as Django
 from rest_framework import serializers
 
 from .models import Convocatoria, Documento, Programa, Solicitud
-from .validadores import clabe_valida
 
 
 class ReglasDelModeloMixin:
@@ -147,9 +146,6 @@ class SolicitudSerializer(ReglasDelModeloMixin, serializers.ModelSerializer):
     def validate_datos_programa(self, datos):
         if not isinstance(datos, dict):
             raise serializers.ValidationError('Debe ser un objeto JSON, por ejemplo {"superficie": 12}.')
-        # N22: si el formulario trae CLABE se revisa aquí también. El backend nunca confía solo en el frontend.
-        clabe = datos.get('clabe')
-        if clabe and not clabe_valida(str(clabe)):
-            raise serializers.ValidationError({'clabe': 'La CLABE debe tener 18 dígitos y un dígito de control válido.'})
+        # La CLABE de la persona se acepta con cualquier número (ya no se revisa el dígito de control)
         return datos
 

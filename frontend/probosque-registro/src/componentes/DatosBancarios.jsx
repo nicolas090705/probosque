@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useAlmacen } from "../estado/Almacen";
-import { fechaLarga, validarClabe } from "../utilidades/reglas";
+import { fechaLarga } from "../utilidades/reglas";
 import ZonaArchivo from "./ZonaArchivo";
 import "./DatosBancarios.css";
 
@@ -46,7 +46,7 @@ export default function DatosBancarios({ mancomunada = false }) {
   // Las mismas reglas que Django; el backend las vuelve a revisar
   const revisar = () => {
     const nuevos = {};
-    if (!validarClabe(datos.clabe)) nuevos.clabe = "La CLABE debe tener 18 dígitos y un dígito de control válido.";
+    if (!datos.clabe) nuevos.clabe = "Escribe el número de tu cuenta (solo números)."; // cualquier número se acepta
     if (!datos.titular.trim()) nuevos.titular = "Escribe el nombre del titular de la cuenta.";
     if (!cuenta && archivo.length === 0) nuevos.estadoCuenta = "Adjunta la carátula de tu estado de cuenta.";
     if (mancomunada && !cuenta?.contratoMancomunadoUrl && contrato.length === 0) {
@@ -136,7 +136,7 @@ export default function DatosBancarios({ mancomunada = false }) {
               />
             </div>
             <div className="app-campo db-ancho">
-              <label htmlFor="db-clabe">CLABE interbancaria (18 dígitos)</label>
+              <label htmlFor="db-clabe">CLABE interbancaria</label>
               <input
                 id="db-clabe"
                 inputMode="numeric"
@@ -146,7 +146,7 @@ export default function DatosBancarios({ mancomunada = false }) {
                 onChange={(e) => setDatos({ ...datos, clabe: soloDigitos(e.target.value).slice(0, 18) })}
                 aria-invalid={Boolean(errores.clabe)}
               />
-              <small>{datos.clabe.length}/18 dígitos</small>
+              <small>{datos.clabe.length} dígitos (hasta 18)</small>
               {errores.clabe && <small className="db-error">{errores.clabe}</small>}
             </div>
             <div className="app-campo db-ancho">

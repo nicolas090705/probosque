@@ -13,7 +13,7 @@ const solicitudes = [
 
 describe("quién abre el expediente", () => {
   it("todos los roles que agregan documentos o autorizan, menos la persona beneficiaria", () => {
-    for (const rol of [ROLES.DELEGACION, ROLES.TECNICO, ROLES.JURIDICO, ROLES.COMITE, ROLES.CAPITAN,
+    for (const rol of [ROLES.DELEGACION, ROLES.TECNICO, ROLES.JURIDICO, ROLES.COMITE, ROLES.COORDINADOR,
       ROLES.DIRECCION, ROLES.VIVERO, ROLES.SERVICIOS, ROLES.FINANZAS]) {
       expect(puedeVerExpediente({ rol })).toBe(true);
     }

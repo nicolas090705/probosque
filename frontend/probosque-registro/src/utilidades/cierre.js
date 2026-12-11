@@ -87,8 +87,10 @@ export const selloCorto = (sello) => (sello ? `${sello.slice(0, 8)}…${sello.sl
 // ---------- HU-5.1-01 · Cierre del expediente ----------
 
 // Estado del cierre de cada beneficiario para la tabla
-export function etapaDeCierre({ cierre, verificacion }) {
+// MFS no tiene verificación en campo: sin cierre, ya está "por cerrar" (Django revisa el resto del expediente)
+export function etapaDeCierre({ cierre, verificacion, programa }) {
   if (cierre) return cierre.resultado === "CONCLUIDO" ? "CONCLUIDO" : "NO_CONCLUIDO";
+  if (programa === "manejo-forestal") return "POR_CERRAR";
   if (!verificacion) return "SIN_VERIFICAR";
   return verificacion.resultado === "CUMPLE" ? "POR_CERRAR" : "NO_CUMPLE";
 }

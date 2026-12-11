@@ -117,9 +117,18 @@ def primera_ministracion_rhf(solicitud):
     return ((solicitud.monto_aprobado or Decimal(0)) * Decimal('0.70')).quantize(CENTAVO)
 
 
+def sin_visitas_de_campo(solicitud):
+    """Decisión del equipo: Manejo Forestal Sustentable no tiene visitas de campo (ni inspecciones de campo ni
+    verificación técnica final). Su cumplimiento se comprueba con el entregable y el informe final."""
+    return solicitud.convocatoria.programa.clave == PROGRAMA_MFS
+
+
 def motivo_sin_verificacion(solicitud):
     """Por qué todavía no se puede registrar la verificación final, o '' si sí se puede. La pantalla lo muestra
     en lugar del formulario (diciendo quién sigue) y clean() lo usa para rechazar."""
+    if sin_visitas_de_campo(solicitud):
+        return ('Manejo Forestal Sustentable no tiene verificación en campo: el expediente se cierra con el entregable '
+                'y el informe final.')
     if solicitud.estado != Solicitud.Estado.BENEFICIARIO:
         return 'La verificación final solo aplica a personas beneficiarias (aprobadas por el Comité).'
     if formalizacion_de(solicitud) is None:
@@ -373,9 +382,11 @@ def expediente_de(solicitud):
          'detalle': f'{len(pagadas)} de {len(ministraciones)} pagada(s)' if ministraciones else 'Sin ministraciones asignadas'},
         {'etapa': 'Finanzas', 'documento': 'Sin reintegros requeridos', 'listo': reintegros == 0,
          'detalle': 'Ninguno' if reintegros == 0 else f'{reintegros} reintegro(s) requerido(s)'},
-        {'etapa': 'Cierre', 'documento': 'Verificación técnica final firmada', 'listo': bool(verificacion and verificacion.resultado == VerificacionFinal.Resultado.CUMPLE),
-         'detalle': verificacion.resultado_texto if verificacion else 'Sin registrar'},
     ]
+    if not sin_visitas_de_campo(solicitud):
+        lista.append({'etapa': 'Cierre', 'documento': 'Verificación técnica final firmada',
+                      'listo': bool(verificacion and verificacion.resultado == VerificacionFinal.Resultado.CUMPLE),
+                      'detalle': verificacion.resultado_texto if verificacion else 'Sin registrar'})
     if solicitud.convocatoria.programa.clave == PROGRAMA_MFS:
         # RO MFS 8.2: la graduación pide el entregable. Puede llegar como reporte de la persona beneficiaria
         # (HU-3.1-01) o como soporte de la segunda ministración (HU-4.1-02).

@@ -100,9 +100,14 @@ async function construirPdf(documento) {
 
   // Firmas, una al lado de otra
   if (documento.firmas?.length) {
-    reservar(72); // espacio para firmar + renglón + nombre
-    y += 48;
     const columna = util / documento.firmas.length;
+    // Un sello de varias líneas (fecha, huella) necesita más espacio arriba del renglón
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(8.5);
+    const lineasSello = Math.max(0, ...documento.firmas.map((f) => (f.sello ? pdf.splitTextToSize(f.sello, columna - 24).length : 0)));
+    const extra = Math.max(0, lineasSello - 3) * 10;
+    reservar(72 + extra); // espacio para firmar + renglón + nombre
+    y += 48 + extra;
     documento.firmas.forEach((firma, i) => {
       const x = MARGEN + columna * i;
       pdf.setDrawColor(...TINTA);

@@ -243,7 +243,7 @@ function EditorFormalizacion({ fila, formalizacion, onCancelar, onGuardada }) {
                   {firma.contratoUrl && (
                     <>
                       {" · "}
-                      <a href={firma.contratoUrl} target="_blank" rel="noreferrer">Ver contrato firmado</a>
+                      <a href={firma.contratoFirmadoUrl || firma.contratoUrl} target="_blank" rel="noreferrer">Ver contrato firmado</a>
                     </>
                   )}
                   <br />

@@ -20,7 +20,6 @@ from registro.apoyos import (
 from registro.geo import leer_poligono_subido
 from registro.models import Convocatoria, Documento, Solicitud
 from registro.plazos import sumar_dias_habiles
-from registro.validadores import clabe_valida
 
 from . import criterios_mfs, criterios_rhf
 
@@ -64,8 +63,9 @@ class CuentaBancaria(models.Model):
             # HU-2.8-01: ya forman parte del expediente del contrato formalizado
             raise ValidationError('Tu contrato ya se formalizó con esta cuenta. Para cambiarla acude a tu Delegación Regional.')
         errores = {}
-        if not clabe_valida(self.clabe or ''):
-            errores['clabe'] = 'La CLABE debe tener 18 dígitos y un dígito de control válido.'
+        # Se acepta cualquier número (decisión del equipo): ya no se revisan los 18 dígitos ni el dígito de control
+        if not (self.clabe or '').strip().isdigit():
+            errores['clabe'] = 'Escribe el número de cuenta (solo números).'
         if self.estado_cuenta and not self.estado_cuenta.name.lower().endswith(self.FORMATOS_ESTADO_CUENTA):
             errores['estado_cuenta'] = 'El estado de cuenta debe ser PDF, JPG o PNG.'
         if self.solicitud_id and pide_cuenta_mancomunada(self.solicitud):
@@ -843,6 +843,11 @@ class FirmaContrato(models.Model):
     # Segunda persona beneficiaria (si la designó): firma desde la misma cuenta, con su propio botón
     firmado_segunda_el = models.DateTimeField(null=True, blank=True)
     huella_segunda = models.CharField(max_length=64, blank=True)
+    # Modelo del documento (el mismo JSON que React convierte en PDF): con él, al firmar, se vuelve a generar
+    # el contrato con el sello electrónico de quien firma. Vacío en contratos enviados antes de este cambio.
+    modelo = models.JSONField(null=True, blank=True)
+    # El contrato con las firmas electrónicas que ya tiene (Comité + persona beneficiaria + segunda persona)
+    contrato_firmado = models.FileField(upload_to='contratos/firmados/%Y/', blank=True)
 
     class Meta:
         verbose_name = 'firma de contrato'

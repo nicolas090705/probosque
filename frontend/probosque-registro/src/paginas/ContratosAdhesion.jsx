@@ -45,7 +45,7 @@ export default function ContratosAdhesion() {
     ejecutar(f, async () => {
       const documento = documentoDe(f);
       const archivo = await pdfComoArchivo(documento);
-      await enviarContrato(f.id, archivo, documento.folio, f.folioProyecto);
+      await enviarContrato(f.id, archivo, documento.folio, f.folioProyecto, documento);
       setAviso({
         texto: `${f.folioProyecto}: contrato ${documento.folio} firmado por el Comité y enviado a ${f.solicitud.correo} con la notificación de alta en el programa.`,
       });

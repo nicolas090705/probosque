@@ -1,4 +1,7 @@
 import { useRef, useState } from "react";
+import { TIPO_REGISTRO_DATOS } from "../utilidades/documentos";
+import VistaPreviaDocumento from "../componentes/VistaPreviaDocumento";
+import { esArchivoGeografico } from "../utilidades/nombresDocumentos";
 import MapaPredio from "../componentes/MapaPredio";
 import RevisionDocumento, { hayIncorrectos, resumenIncorrectos } from "../componentes/RevisionDocumento";
 import { mostrarEnCelular } from "../utilidades/pantalla";
@@ -140,46 +143,35 @@ export default function RecepcionSolicitudes({
                 )}
               </dl>
 
-              {/* El polígono se dibuja con el GeoJSON que guardó Django (HU-1.3-01) */}
-              <h3 className="ps-subtitulo">Polígono del predio</h3>
-              <MapaPredio poligono={seleccionada.poligono} />
+              {/* Polígono dibujado en el mapa (sin archivo): no tiene renglón, se muestra aparte */}
+              {seleccionada.poligono && !(seleccionada.documentos ?? []).some(esArchivoGeografico) && (
+                <>
+                  <h3 className="ps-subtitulo">Polígono del predio</h3>
+                  <MapaPredio poligono={seleccionada.poligono} />
+                </>
+              )}
 
-              {/* Los documentos se pueden abrir aparte o previsualizar en el expediente */}
+              {/* Los documentos se abren aparte o se previsualizan aquí mismo; el del polígono muestra su mapa (HU-1.3-01) */}
               <h3 className="ps-subtitulo">Documentos ({seleccionada.documentos?.length ?? 0})</h3>
               <ul className="ps-documentos">
                 {(seleccionada.documentos ?? []).map((doc) => (
                   <li key={doc.id}>
                     <a href={doc.url} target="_blank" rel="noreferrer">{doc.nombre}</a>
-                    {seleccionadaPendiente && (
+                    {/* El registro de datos lo genera el sistema: no se coteja */}
+                    {seleccionadaPendiente && doc.tipo !== TIPO_REGISTRO_DATOS && (
                       <RevisionDocumento
                         nombre={doc.nombre}
                         valor={revision[doc.id]}
                         onCambiar={(valor) => setRevision((actual) => ({ ...actual, [doc.id]: valor }))}
                       />
                     )}
-                    {doc.nombre.toLowerCase().endsWith(".pdf") && (
-                      <div className="ps-vista-pdf">
-                        <button
-                          type="button"
-                          className="ps-vista-pdf-boton"
-                          aria-expanded={documentoPrevisualizadoId === doc.id}
-                          aria-controls={`recepcion-pdf-${doc.id}`}
-                          onClick={() =>
-                            setDocumentoPrevisualizadoId((actual) => actual === doc.id ? null : doc.id)
-                          }
-                        >
-                          {documentoPrevisualizadoId === doc.id ? "Cerrar vista previa" : "Previsualizar PDF"}
-                        </button>
-                        {documentoPrevisualizadoId === doc.id && (
-                          <iframe
-                            id={`recepcion-pdf-${doc.id}`}
-                            className="ps-pdf"
-                            src={doc.url}
-                            title={`Vista previa de ${doc.nombre}`}
-                          />
-                        )}
-                      </div>
-                    )}
+                    <VistaPreviaDocumento
+                      doc={doc}
+                      poligono={seleccionada.poligono}
+                      prefijo="recepcion"
+                      abierto={documentoPrevisualizadoId === doc.id}
+                      onAlternar={() => setDocumentoPrevisualizadoId((actual) => (actual === doc.id ? null : doc.id))}
+                    />
                   </li>
                 ))}
               </ul>

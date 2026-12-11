@@ -334,3 +334,8 @@
   justify-content: space-between;
 }
 .ps-acciones--nota .ps-plazo { margin: 0; flex: 1; }
+
+/* Mapa del polígono dentro del renglón del documento que se coteja */
+.ps-vista-mapa {
+  margin-top: 8px;
+}

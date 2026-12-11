@@ -140,12 +140,11 @@ class ApiRegistroTests(APITestCase):
         r = self.client.post('/api/solicitudes/', self.datos_solicitud(cerrada.id), format='json')
         self.assertEqual(r.status_code, 400)
 
-    def test_rechaza_clabe_invalida(self):
+    def test_acepta_cualquier_clabe(self):
         convocatoria_id = self.publicar_convocatoria().data['id']
         datos = self.datos_solicitud(convocatoria_id, datos_programa={'clabe': '123456789012345678'})
         r = self.client.post('/api/solicitudes/', datos, format='json')
-        self.assertEqual(r.status_code, 400)
-        self.assertIn('clabe', r.data['datos_programa'])
+        self.assertEqual(r.status_code, 201, r.data)
 
     def test_estado_no_se_puede_mandar_desde_la_api(self):
         convocatoria_id = self.publicar_convocatoria().data['id']

@@ -45,10 +45,10 @@ const nombreDe = (s) =>
 // 2) Suficiencia presupuestal: se captura el techo y cada solicitud aprobada le resta su monto;
 //    la que ya no alcanza queda en lista de espera.
 // 3) Listado definitivo: al aprobarlo, cada solicitud aprobada recibe su folio de proyecto.
-//    Solo el Capitán del Comité lo aprueba o lo reabre; el resto del Comité prepara el borrador.
+//    Solo el Coordinador del Comité lo aprueba o lo reabre; el resto del Comité prepara el borrador.
 export default function Listados() {
   const { usuario } = useSesion();
-  const esCapitan = usuario?.rol === ROLES.CAPITAN;
+  const esCoordinador = usuario?.rol === ROLES.COORDINADOR;
   const { solicitudes, convocatorias, cargando, leerListado, guardarListado, aprobarListado, reabrirListado } =
     useAlmacen();
   const [aviso, setAviso] = useState(null); // { texto, error }
@@ -265,7 +265,7 @@ export default function Listados() {
               Listado definitivo aprobado el {fechaLarga(listado.aprobadoEl)}. Las solicitudes aprobadas ya tienen
               folio de proyecto y son personas beneficiarias.
               {tardias.length > 0 && ` Hay ${tardias.length} factible(s) que llegaron después: están abajo, en lista de espera.`}{" "}
-              {esCapitan && (
+              {esCoordinador && (
                 <button type="button" className="app-enlace" disabled={guardando} onClick={reabrir}>Reabrir listado</button>
               )}
             </p>
@@ -399,11 +399,11 @@ export default function Listados() {
                     ? "Evalúa los criterios de priorización de todas las solicitudes para poder aprobar."
                     : faltanMontos
                     ? "Captura el monto del apoyo de todas las solicitudes para poder aprobar."
-                    : esCapitan
+                    : esCoordinador
                       ? "Revisa la asignación. Al aprobar se generan los folios de proyecto."
-                      : "El borrador está listo. El Capitán del Comité es quien aprueba el listado definitivo."}
+                      : "El borrador está listo. El Coordinador del Comité es quien aprueba el listado definitivo."}
               </p>
-              {esCapitan && (
+              {esCoordinador && (
                 <button
                   type="button"
                   className="app-boton app-boton--primario"

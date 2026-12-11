@@ -46,7 +46,7 @@ export default function CierreExpedientes() {
 
   const filas = beneficiariosDe(convocatorias, solicitudes)
     .filter((f) => estaFormalizada(f.solicitud))
-    .map((f) => ({ ...f, etapa: etapaDeCierre({ cierre: datos.cierres[f.id], verificacion: datos.verificaciones[f.id] }) }));
+    .map((f) => ({ ...f, etapa: etapaDeCierre({ cierre: datos.cierres[f.id], verificacion: datos.verificaciones[f.id], programa: f.programa }) }));
   const cuenta = (etapa) => filas.filter((f) => f.etapa === etapa).length;
   const filaAbierta = filas.find((f) => f.id === abierta);
 

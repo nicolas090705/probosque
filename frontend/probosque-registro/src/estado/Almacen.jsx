@@ -1,6 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { API_URL, pedir } from "../api/cliente";
 import { etiquetaDeDocumento, nombreDocumento, renombrarArchivo } from "../utilidades/nombresDocumentos";
+import { TIPO_REGISTRO_DATOS, contratoFirmadoDe, registroDatosDe } from "../utilidades/documentos";
+import { pdfComoArchivo } from "../utilidades/pdf";
+import { camposDeConvocatoria } from "../datos/camposFormulario";
 
 // El estado ya no vive en localStorage: se pide a la API de Django.
 // Este archivo traduce entre los nombres del frontend (camelCase) y los de la API (snake_case),
@@ -130,6 +133,8 @@ function firmaContratoDesdeApi(f) {
     numero: f.numero,
     folioProyecto: f.folio_proyecto,
     contratoUrl: f.contrato || null, // vacío en contratos enviados antes de la firma en línea
+    contratoFirmadoUrl: f.contrato_firmado || null, // con el sello de quien ya firmó en línea
+    modelo: f.modelo ?? null, // modelo del documento para volver a generarlo firmado (null en contratos anteriores)
     enviadoEl: f.enviado_el,
     firmadoComiteEl: f.firmado_comite_el, // el Comité lo firma al generarlo (null en contratos anteriores)
     firmadoEl: f.firmado_el, // firma de la persona: fecha y hora (ISO) o null
@@ -535,8 +540,21 @@ export function ProveedorAlmacen({ children }) {
         }
       }
 
-      // 3) Volver a pedirla para tenerla completa, ya con sus documentos
-      const solicitud = solicitudDesdeApi(await pedir(`/solicitudes/${creada.id}/`));
+      // 3) El registro de datos en PDF, firmado por la Ventanilla, se integra al expediente
+      let solicitud = solicitudDesdeApi(await pedir(`/solicitudes/${creada.id}/`));
+      try {
+        const modelo = registroDatosDe({ solicitud, convocatoria, campos: camposDeConvocatoria(convocatoria) });
+        const datos = new FormData();
+        datos.append("solicitud", creada.id);
+        datos.append("tipo", TIPO_REGISTRO_DATOS);
+        datos.append("archivo", await pdfComoArchivo(modelo));
+        await pedir("/documentos/", { metodo: "POST", datos });
+        // 4) Volver a pedirla para tenerla completa, ya con todos sus documentos
+        solicitud = solicitudDesdeApi(await pedir(`/solicitudes/${creada.id}/`));
+      } catch (error) {
+        // La solicitud ya quedó registrada: no se pierde por el PDF; la Ventanilla lo ve sin él
+        console.error("No se integró el registro de datos al expediente:", error);
+      }
       setSolicitudes((actuales) => [...actuales, solicitud]);
       return solicitud;
     },
@@ -615,10 +633,21 @@ export function ProveedorAlmacen({ children }) {
       return firmaContratoDesdeApi(await pedir("/firma-contrato/mio/", { conToken: true }));
     },
     // como: "TITULAR" (la persona beneficiaria) o "SEGUNDA" (la segunda persona beneficiaria)
+    // Después de firmar se genera el PDF del contrato con su sello electrónico y se guarda en Django
     async firmarMiContrato(solicitudId, como = "TITULAR") {
-      const firma = firmaContratoDesdeApi(
+      let firma = firmaContratoDesdeApi(
         await pedir("/firma-contrato/firmar/", { metodo: "POST", datos: { acepto: true, como }, conToken: true })
       );
+      if (firma.modelo) {
+        try {
+          const datos = new FormData();
+          datos.append("archivo", await pdfComoArchivo(contratoFirmadoDe(firma.modelo, firma)));
+          firma = firmaContratoDesdeApi(await pedir("/firma-contrato/pdf/", { metodo: "POST", datos, conToken: true }));
+        } catch (error) {
+          // La firma ya quedó registrada (con su huella); solo faltó el PDF
+          console.error("No se guardó el contrato firmado en PDF:", error);
+        }
+      }
       actualizar(await pedir(`/solicitudes/${solicitudId}/`)); // la firma queda en el historial
       return firma;
     },
@@ -893,9 +922,11 @@ export function ProveedorAlmacen({ children }) {
     },
 
     // Comité · HU-2.7-01: manda el contrato (PDF) al correo del beneficiario con la notificación de alta
-    async enviarContrato(id, archivo, numero, folioProyecto) {
+    // modelo: el documento con el que se generó el PDF; se guarda para generarlo firmado cuando la persona firme
+    async enviarContrato(id, archivo, numero, folioProyecto, modelo = null) {
       const datos = new FormData();
       datos.append("contrato", archivo);
+      if (modelo) datos.append("modelo", JSON.stringify(modelo));
       datos.append("numero", numero);
       datos.append("folio_proyecto", folioProyecto);
       return actualizar(await pedir(`/expedientes/${id}/enviar-contrato/`, { metodo: "POST", datos }));

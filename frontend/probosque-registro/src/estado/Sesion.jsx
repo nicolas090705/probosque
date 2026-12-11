@@ -21,7 +21,14 @@ const mismoCorreo = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const Contexto = createContext(null);
 
 export function ProveedorSesion({ children }) {
-  const [usuario, setUsuario] = useState(() => leer(LLAVE_SESION, null));
+  const [usuario, setUsuario] = useState(() => {
+    const guardada = leer(LLAVE_SESION, null);
+    // El rol "capitan" ahora se llama "coordinador": una sesión vieja sigue funcionando sin volver a entrar
+    if (guardada?.rol === "capitan") {
+      return { ...guardada, rol: ROLES.COORDINADOR, nombre: "Coordinador del Comité de Admisión", correo: "coordinador@probosque.test" };
+    }
+    return guardada;
+  });
 
   const abrir = (cuenta) => {
     // En la sesión solo va lo que las pantallas necesitan, nunca la contraseña

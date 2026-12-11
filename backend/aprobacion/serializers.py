@@ -125,6 +125,9 @@ class EnvioContratoSerializer(serializers.Serializer):
     contrato = serializers.FileField(help_text='Contrato de adhesión en PDF, generado con la plantilla del sistema.')
     numero = serializers.CharField(max_length=40, help_text='Número de contrato, por ejemplo CA-MFS-2026-P001.')
     folio_proyecto = serializers.CharField(max_length=40, help_text='Folio de proyecto que asignó el Comité.')
+    # binary=True: en multipart llega como texto JSON y DRF lo convierte en dict
+    modelo = serializers.JSONField(required=False, binary=True,
+                                   help_text='Modelo del documento con el que se generó el PDF (para volver a generarlo firmado).')
 
     def validate_contrato(self, archivo):
         if not archivo.name.lower().endswith('.pdf'):
@@ -278,7 +281,20 @@ class FirmaContratoSerializer(serializers.ModelSerializer):
     class Meta:
         model = FirmaContrato
         fields = ['numero', 'folio_proyecto', 'contrato', 'enviado_el', 'firmado_comite_el', 'firmado_el', 'huella',
-                  'segunda_persona', 'firmado_segunda_el', 'huella_segunda', 'fecha_limite_firma']
+                  'segunda_persona', 'firmado_segunda_el', 'huella_segunda', 'fecha_limite_firma',
+                  'modelo', 'contrato_firmado']
+
+
+class ContratoFirmadoSerializer(serializers.Serializer):
+    """Cuerpo de POST /api/firma-contrato/pdf/ (multipart): el contrato con las firmas electrónicas."""
+    archivo = serializers.FileField()
+
+    def validate_archivo(self, archivo):
+        if not archivo.name.lower().endswith('.pdf'):
+            raise serializers.ValidationError('El contrato firmado debe ser un PDF.')
+        if archivo.size > 5 * 1024 * 1024:
+            raise serializers.ValidationError('El PDF no puede pesar más de 5 MB.')
+        return archivo
 
 
 class FirmarContratoSerializer(serializers.Serializer):
