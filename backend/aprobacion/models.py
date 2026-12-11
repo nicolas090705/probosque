@@ -843,6 +843,11 @@ class FirmaContrato(models.Model):
     # Segunda persona beneficiaria (si la designó): firma desde la misma cuenta, con su propio botón
     firmado_segunda_el = models.DateTimeField(null=True, blank=True)
     huella_segunda = models.CharField(max_length=64, blank=True)
+    # Modelo del documento (el mismo JSON que React convierte en PDF): con él, al firmar, se vuelve a generar
+    # el contrato con el sello electrónico de quien firma. Vacío en contratos enviados antes de este cambio.
+    modelo = models.JSONField(null=True, blank=True)
+    # El contrato con las firmas electrónicas que ya tiene (Comité + persona beneficiaria + segunda persona)
+    contrato_firmado = models.FileField(upload_to='contratos/firmados/%Y/', blank=True)
 
     class Meta:
         verbose_name = 'firma de contrato'

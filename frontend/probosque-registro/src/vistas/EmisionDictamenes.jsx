@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import { mostrarEnCelular } from "../utilidades/pantalla";
 import MapaPredio from "../componentes/MapaPredio";
+import VistaPreviaDocumento from "../componentes/VistaPreviaDocumento";
+import { esArchivoGeografico } from "../utilidades/nombresDocumentos";
 import RevisionDocumento, { hayIncorrectos, resumenIncorrectos } from "../componentes/RevisionDocumento";
 import { delegacionDelPredio } from "../datos/delegacionesForestales";
 import { GrupoExpedientes } from "./RecepcionSolicitudes";
@@ -123,20 +125,13 @@ export default function EmisionDictamenes({ solicitudes = [], emitidos = [], car
                 <span className={`app-etiqueta ${seleccionada.tono ?? ""}`}>{seleccionada.estadoLargo}</span>
               </header>
 
-              {/* Polígono del predio sobre las 9 Delegaciones Regionales Forestales */}
-              <h3 className="ps-subtitulo">Polígono del predio</h3>
-              {delegacionMapa && (
-                <p className="ps-plazo">
-                  El polígono está en la Delegación Regional Forestal {delegacionMapa}.
-                  {otraDelegacion && ` Ojo: la solicitud se registró en la delegación ${seleccionada.delegacion}.`}
-                </p>
+              {/* Polígono dibujado en el mapa (sin archivo): no tiene renglón, se muestra aparte */}
+              {seleccionada.poligono && !seleccionada.documentos.some(esArchivoGeografico) && (
+                <>
+                  <h3 className="ps-subtitulo">Polígono del predio</h3>
+                  <MapaPredio poligono={seleccionada.poligono} alto={360} mostrarDelegaciones delegacionResaltada={delegacionMapa} />
+                </>
               )}
-              <MapaPredio
-                poligono={seleccionada.poligono}
-                alto={360}
-                mostrarDelegaciones
-                delegacionResaltada={delegacionMapa}
-              />
 
               <h3 className="ps-subtitulo">Documentos ({seleccionada.documentos.length})</h3>
               {seleccionadaPendiente && seleccionada.plazo && <p className="ps-plazo">{seleccionada.plazo}</p>}
@@ -151,29 +146,22 @@ export default function EmisionDictamenes({ solicitudes = [], emitidos = [], car
                         onCambiar={(valor) => setRevision((actual) => ({ ...actual, [doc.id]: valor }))}
                       />
                     )}
-                    {doc.nombre.toLowerCase().endsWith(".pdf") && (
-                      <div className="ps-vista-pdf">
-                        <button
-                          type="button"
-                          className="ps-vista-pdf-boton"
-                          aria-expanded={documentoPrevisualizadoId === doc.id}
-                          aria-controls={`dictamen-pdf-${doc.id}`}
-                          onClick={() =>
-                            setDocumentoPrevisualizadoId((actual) => actual === doc.id ? null : doc.id)
-                          }
-                        >
-                          {documentoPrevisualizadoId === doc.id ? "Cerrar vista previa" : "Previsualizar PDF"}
-                        </button>
-                        {documentoPrevisualizadoId === doc.id && (
-                        <iframe
-                          id={`dictamen-pdf-${doc.id}`}
-                          className="ps-pdf"
-                          src={doc.url}
-                          title={`Vista previa de ${doc.nombre}`}
-                        />
-                        )}
-                      </div>
-                    )}
+                    <VistaPreviaDocumento
+                      doc={doc}
+                      poligono={seleccionada.poligono}
+                      prefijo="dictamen"
+                      abierto={documentoPrevisualizadoId === doc.id}
+                      onAlternar={() => setDocumentoPrevisualizadoId((actual) => (actual === doc.id ? null : doc.id))}
+                      mapa={{ alto: 360, mostrarDelegaciones: true, delegacionResaltada: delegacionMapa }}
+                      nota={
+                        delegacionMapa && (
+                          <p className="ps-plazo">
+                            El polígono está en la Delegación Regional Forestal {delegacionMapa}.
+                            {otraDelegacion && ` Ojo: la solicitud se registró en la delegación ${seleccionada.delegacion}.`}
+                          </p>
+                        )
+                      }
+                    />
                   </li>
                 ))}
               </ul>

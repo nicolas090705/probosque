@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  estaFormalizada, mesLargo, periodosPendientes, validarEntrega, validarInspeccion, validarReporte, validarVale,
+  estaFormalizada, mesLargo, mesesDeCumplimiento, periodosPendientes, validarEntrega, validarInspeccion, validarReporte, validarVale,
 } from "./seguimiento";
 
 const archivo = (name) => ({ name });
@@ -11,9 +11,11 @@ describe("HU-3.1-01 · reportes de cumplimiento", () => {
     expect(estaFormalizada({ historial: [{ evento: "CONTRATO_FORMALIZADO" }] })).toBe(true);
   });
 
-  it("ofrece los meses desde la firma hasta hoy, sin los ya enviados y sin pasar de la fecha límite", () => {
-    expect(periodosPendientes("2026-10-15", "2027-09-30", "2026-12-04", ["2026-11"])).toEqual(["2026-12", "2026-10"]);
-    expect(periodosPendientes("2026-11-20", "2027-01-31", "2027-03-01")).toEqual(["2027-01", "2026-12", "2026-11"]);
+  it("un reporte por cada mes de cumplimiento, sin depender de la fecha de hoy", () => {
+    expect(mesesDeCumplimiento("2026-01-15", "2026-06-15")).toBe(5);
+    expect(mesesDeCumplimiento("2026-01-15", "2026-06-20")).toBe(6); // un mes empezado cuenta
+    expect(mesesDeCumplimiento("2026-03-10", "2026-03-30")).toBe(1);
+    expect(periodosPendientes("2026-11-20", "2027-04-20", ["2026-12"])).toEqual(["2026-11", "2027-01", "2027-02", "2027-03"]);
   });
 
   it("nombra el mes en español", () => {

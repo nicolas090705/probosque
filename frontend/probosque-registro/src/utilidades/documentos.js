@@ -1,6 +1,7 @@
 import { nombrePrograma } from "../datos/catalogos";
 import { clausulasDe, clausulasDePrograma } from "../datos/clausulasContrato";
-import { campoVisible, formularioDePrograma } from "../datos/camposFormulario";
+import { campoVisible, formatearRespuesta, formularioDePrograma } from "../datos/camposFormulario";
+import { etiquetaCorta } from "./nombresDocumentos";
 import { apoyoDe, fechaLarga, pesos } from "./reglas";
 
 // Documentos oficiales que genera el sistema: el acuse de recepción, el dictamen jurídico y el contrato.
@@ -124,6 +125,61 @@ export function acuseDe({ solicitud, convocatoria, campos }) {
       },
     ],
     pie: "Este acuse comprueba la recepción de la solicitud y sus documentos; no implica la aprobación del apoyo.",
+  };
+}
+
+// ---------- Registro de datos de la solicitud (HU-1.2-01) ----------
+// Al terminar el registro se genera este PDF con todo lo que capturó la persona, sección por sección, y se
+// integra al expediente como un documento más (tipo TIPO_REGISTRO_DATOS). Lo firma electrónicamente la
+// Ventanilla de la Delegación Regional Forestal que recibe la solicitud.
+export const TIPO_REGISTRO_DATOS = "registroDatos";
+
+// Valor de un campo como texto; las tablas (listas de objetos) no caben en una fila y se omiten
+function textoDeCampo(campo, valor) {
+  if (valor && typeof valor === "object" && !Array.isArray(valor)) return "";
+  if (Array.isArray(valor) && valor.some((v) => v && typeof v === "object")) return "";
+  return formatearRespuesta(campo, valor);
+}
+
+export function registroDatosDe({ solicitud, convocatoria, campos, firmadoEl = new Date().toISOString() }) {
+  const r = solicitud.respuestas;
+  const formato = formularioDePrograma(convocatoria?.programa)?.nombre ?? "Solicitud Única";
+  const secciones = [];
+  for (const campo of campos) {
+    if (campo.tipo === "file" || !campoVisible(campo, r)) continue;
+    const texto = textoDeCampo(campo, r[campo.id]);
+    if (!texto) continue;
+    const titulo = campo.seccion ?? "Datos de la solicitud";
+    let seccion = secciones.find((x) => x.titulo === titulo);
+    if (!seccion) secciones.push((seccion = { titulo, filas: [] }));
+    seccion.filas.push([etiquetaCorta(campo.etiqueta) || campo.id, texto]);
+  }
+  const delegacion = r.delegacion ? `Delegación Regional Forestal ${r.delegacion}` : "Delegación Regional Forestal";
+  return {
+    archivo: `Registro de datos_${solicitud.folio}.pdf`,
+    titulo: "Registro de datos de la solicitud",
+    subtitulo: `${formato} · ${convocatoria ? nombrePrograma(convocatoria.programa) : ""}`,
+    folio: solicitud.folio,
+    fecha: fechaLarga(solicitud.registradaEl),
+    secciones: [
+      {
+        titulo: "Solicitud",
+        filas: filas([
+          ["Folio", solicitud.folio],
+          ["Fecha de registro", fechaLarga(solicitud.registradaEl)],
+          ["Medio de registro", solicitud.origen === "VENTANILLA" ? "Capturada en ventanilla" : "En línea, por la persona solicitante"],
+        ]),
+      },
+      ...secciones,
+      { titulo: "Documentación presentada", lista: documentosPresentados(solicitud, campos) },
+    ],
+    firmas: [
+      "Persona solicitante",
+      { texto: `Ventanilla · ${delegacion}`, sello: `Firmado electrónicamente\n${fechaHoraLarga(firmadoEl)}` },
+    ],
+    pie:
+      "Constancia de los datos y documentos registrados en la solicitud. La Ventanilla da fe de su recepción; " +
+      "no implica la aprobación del apoyo.",
   };
 }
 
@@ -279,6 +335,36 @@ export function contratoDe({ solicitud, convocatoria, resultado, contrato, conVa
     pie: firmaComite && !reglasRhf
       ? "Contrato firmado electrónicamente por el Comité de Admisión y Seguimiento. Adquiere validez con la firma de la persona beneficiaria."
       : "Contrato generado con la plantilla automatizada del sistema. Adquiere validez con las firmas de formalización.",
+  };
+}
+
+// ---------- Contrato firmado en línea por la persona beneficiaria (HU-2.8-01) ----------
+// Toma el modelo que guardó el Comité al enviar el contrato y le pone el sello electrónico de quien ya firmó:
+// la persona beneficiaria y, si la hay, la segunda persona beneficiaria. El sello lleva la fecha y hora y el
+// inicio de la huella SHA-256 que calculó Django, para que se pueda cotejar con la constancia.
+//   firma: { firmadoEl, huella, firmadoSegundaEl, huellaSegunda } (lo que regresa /api/firma-contrato/)
+const selloDe = (iso, huella) =>
+  `Firmado electrónicamente\n${fechaHoraLarga(iso)}` + (huella ? `\nHuella ${huella.slice(0, 16)}…` : "");
+
+export function contratoFirmadoDe(modelo, firma) {
+  const firmas = modelo.firmas.map((f) => {
+    if (f === "Persona beneficiaria" && firma.firmadoEl) {
+      return { texto: f, sello: selloDe(firma.firmadoEl, firma.huella) };
+    }
+    if (typeof f === "string" && f.startsWith("Segunda persona beneficiaria") && firma.firmadoSegundaEl) {
+      return { texto: f, sello: selloDe(firma.firmadoSegundaEl, firma.huellaSegunda) };
+    }
+    return f;
+  });
+  // Las que siguen como texto no tienen sello: faltan (o se firman en papel, como en Restauración)
+  const pendientes = firmas.filter((f) => typeof f === "string").map((f) => f.split(" · ")[0].split("\n")[0]);
+  return {
+    ...modelo,
+    archivo: modelo.archivo.replace(/\.pdf$/i, "_firmado.pdf"),
+    firmas,
+    pie: pendientes.length
+      ? `Contrato con firmas electrónicas a través del portal de PROBOSQUE. Pendiente: ${pendientes.join(", ")}.`
+      : "Contrato firmado electrónicamente por todas las partes a través del portal de PROBOSQUE.",
   };
 }
 

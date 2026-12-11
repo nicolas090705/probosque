@@ -51,6 +51,7 @@ export default function FirmaContrato({ solicitudId }) {
     }
   };
 
+  const pdfUrl = contrato.contratoFirmadoUrl || contrato.contratoUrl; // con las firmas que ya tiene
   const vencido = !contrato.firmadoEl && contrato.fechaLimiteFirma && hoyISO() > contrato.fechaLimiteFirma;
 
   return (
@@ -77,13 +78,15 @@ export default function FirmaContrato({ solicitudId }) {
         )}
       </dl>
 
-      {contrato.contratoUrl ? (
+      {pdfUrl ? (
         <>
-          <object data={contrato.contratoUrl} type="application/pdf" className="fc-pdf" aria-label="Contrato de adhesión">
+          <object data={pdfUrl} type="application/pdf" className="fc-pdf" aria-label="Contrato de adhesión">
             <p>Tu navegador no muestra el PDF aquí.</p>
           </object>
           <p>
-            <a href={contrato.contratoUrl} target="_blank" rel="noreferrer">Abrir el contrato en otra pestaña (PDF)</a>
+            <a href={pdfUrl} target="_blank" rel="noreferrer">
+              {contrato.contratoFirmadoUrl ? "Abrir el contrato firmado en otra pestaña (PDF)" : "Abrir el contrato en otra pestaña (PDF)"}
+            </a>
           </p>
         </>
       ) : (

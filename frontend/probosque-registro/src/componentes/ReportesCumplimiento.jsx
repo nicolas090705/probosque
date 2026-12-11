@@ -3,7 +3,7 @@ import { useAlmacen } from "../estado/Almacen";
 import { reporteCumplimientoDe } from "../utilidades/documentos";
 import { pdfComoArchivo } from "../utilidades/pdf";
 import { fechaLarga, hoyISO } from "../utilidades/reglas";
-import { mesLargo, periodosPendientes, validarReporte } from "../utilidades/seguimiento";
+import { mesLargo, periodosDelContrato, periodosPendientes, validarReporte } from "../utilidades/seguimiento";
 import ZonaArchivo from "./ZonaArchivo";
 import "./DatosBancarios.css"; // mismo panel y formulario de dos columnas
 import "./ReportesCumplimiento.css";
@@ -50,7 +50,8 @@ export default function ReportesCumplimiento({ solicitudId }) {
   // MFS no reporta por mes: entrega su entregable (bitácora o autorización / solicitud de auditoría) y el final
   const mensual = tipos.includes("PERIODICO");
   const enviados = reportes.filter((r) => r.tipo === "PERIODICO").map((r) => r.periodo);
-  const periodos = mensual ? periodosPendientes(firmadoEl, fechaLimite, hoyISO(), enviados) : [];
+  const periodos = mensual ? periodosPendientes(firmadoEl, fechaLimite, enviados) : [];
+  const totalMensuales = mensual ? periodosDelContrato(firmadoEl, fechaLimite).length : 0;
   const tieneFinal = reportes.some((r) => r.tipo === "FINAL");
   const faltaEntregable = tipos.includes("ENTREGABLE") && !reportes.some((r) => r.tipo === "ENTREGABLE");
   // El informe final va al último: primero todos los mensuales (o, en MFS, el entregable). Django lo vuelve a revisar
@@ -144,9 +145,9 @@ export default function ReportesCumplimiento({ solicitudId }) {
         <p className="rc-vacio">
           El informe final se envía al último:{" "}
           {periodos.length > 0
-            ? `te ${periodos.length === 1 ? "falta el reporte mensual de" : "faltan los reportes mensuales de"} ${periodos
-                .map(mesLargo)
-                .join(", ")}.`
+            ? `tu cumplimiento dura ${totalMensuales} ${totalMensuales === 1 ? "mes" : "meses"}, así que son ${totalMensuales} ` +
+              `reportes mensuales. Llevas ${totalMensuales - periodos.length}; ` +
+              `${periodos.length === 1 ? "falta el de" : "faltan los de"} ${periodos.map(mesLargo).join(", ")}.`
             : "primero envía el entregable de tu concepto aprobado."}
         </p>
       )}

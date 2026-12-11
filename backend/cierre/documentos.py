@@ -43,9 +43,14 @@ def documentos_de(solicitud, url_completa=lambda url: url):
     firma = _uno(FirmaContrato, solicitud)
     formalizacion = _uno(Formalizacion, solicitud)
     if firma:
-        texto = f'Contrato de adhesión {firma.numero}' + (' (firmado en línea)' if firma.firmado_el else ' (enviado)')
-        agregar('Contrato', texto, firma.contrato, (firma.firmado_el or firma.enviado_el).date())
-    if formalizacion and not (firma and formalizacion.contrato_firmado.name == firma.contrato.name):
+        agregar('Contrato', f'Contrato de adhesión {firma.numero} (enviado, firmado por el Comité)', firma.contrato,
+                firma.enviado_el.date())
+        if firma.contrato_firmado:  # con el sello electrónico de la persona (y de la segunda persona)
+            ultima = max(f for f in (firma.firmado_el, firma.firmado_segunda_el) if f)
+            agregar('Contrato', f'Contrato de adhesión {firma.numero} (firmado en línea)', firma.contrato_firmado,
+                    ultima.date())
+    ya_listados = {firma.contrato.name, firma.contrato_firmado.name} if firma else set()
+    if formalizacion and formalizacion.contrato_firmado.name not in ya_listados:
         agregar('Contrato', 'Contrato de adhesión firmado', formalizacion.contrato_firmado, formalizacion.firmado_el)
 
     # 3. Datos bancarios (HU-2.9-01)

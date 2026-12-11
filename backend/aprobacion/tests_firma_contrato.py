@@ -1,4 +1,5 @@
 """HU-2.8-01 · La persona beneficiaria firma su contrato de adhesión con un botón desde su cuenta."""
+import json
 from datetime import timedelta
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -57,6 +58,42 @@ class FirmaContratoTests(BaseSeguimiento):
         self.assertEqual(r.status_code, 200, r.data)
         firma = FirmaContrato.objects.get(solicitud=self.solicitud)
         self.assertEqual(Formalizacion.objects.get(solicitud=self.solicitud).contrato_firmado.name, firma.contrato.name)
+
+    def test_al_firmar_se_guarda_el_pdf_con_su_firma_electronica(self):
+        self.entrar_como_beneficiario()
+        token = self.client._credentials
+        self.client.credentials()
+        Contrato.objects.get_or_create(solicitud=self.solicitud, defaults={
+            'superficie': 10, 'fundamento': 'RO vigentes', 'validado_el': timezone.localdate()})
+        modelo = {'titulo': 'Contrato de adhesión', 'firmas': ['Persona beneficiaria']}
+        r = self.client.post(f'/api/expedientes/{self.solicitud.id}/enviar-contrato/', {
+            'contrato': SimpleUploadedFile('contrato.pdf', b'%PDF contrato'), 'numero': 'CA-PEG-2026-P002',
+            'folio_proyecto': self.solicitud.folio_proyecto, 'modelo': json.dumps(modelo),
+        }, format='multipart')
+        self.assertEqual(r.status_code, 200, r.data)
+        self.client.credentials(**token)
+        self.assertEqual(self.client.get('/api/firma-contrato/mio/').data['modelo'], modelo)  # para regenerarlo
+
+        subir = lambda: self.client.post('/api/firma-contrato/pdf/', {
+            'archivo': SimpleUploadedFile('firmado.pdf', b'%PDF firmado por la persona')}, format='multipart')
+        self.assertIn('Primero firma', str(subir().data))
+        self.firmar()
+        r = subir()
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertIn('/contratos/firmados/', r.data['contrato_firmado'])
+
+        # La formalización usa el contrato con su firma electrónica, y aparece en el expediente
+        self.client.credentials()
+        CuentaBancaria.objects.create(solicitud=self.solicitud, clabe=CLABE, titular='Ejido', estado_cuenta=pdf())
+        self.client.post('/api/formalizaciones/registrar/', {
+            'solicitud': self.solicitud.id, 'firmado_el': self.hoy.isoformat(),
+            'fecha_limite_obligaciones': (self.hoy + timedelta(days=300)).isoformat(),
+        }, format='multipart')
+        firma = FirmaContrato.objects.get(solicitud=self.solicitud)
+        self.assertEqual(Formalizacion.objects.get(solicitud=self.solicitud).contrato_firmado.name,
+                         firma.contrato_firmado.name)
+        documentos = self.client.get(f'/api/cierres/documentos/?solicitud={self.solicitud.id}').data
+        self.assertIn('(firmado en línea)', str(documentos))
 
     def test_contrato_enviado_antes_de_la_firma_en_linea(self):
         self.solicitud.anotar('Contrato de adhesión CA-VIEJO-1 enviado a p@correo.mx. La persona ya forma parte.',

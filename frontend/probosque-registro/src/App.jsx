@@ -587,7 +587,7 @@ function AvisoConexion() {
 }
 
 export default function App() {
-  const { DIRECCION, DELEGACION, TECNICO, JURIDICO, COMITE, CAPITAN, VIVERO, SERVICIOS, FINANZAS } = ROLES;
+  const { DIRECCION, DELEGACION, TECNICO, JURIDICO, COMITE, COORDINADOR, VIVERO, SERVICIOS, FINANZAS } = ROLES;
   return (
     <ProveedorSesion>
       <ProveedorAlmacen>
@@ -612,12 +612,12 @@ export default function App() {
               <Route path="/dictamen-tecnico" element={<Protegida roles={[TECNICO]}><RutaDictamenTecnico /></Protegida>} />
               <Route path="/dictamenes" element={<Protegida roles={[JURIDICO]}><RutaDictamenes /></Protegida>} />
               <Route path="/dictamen/:folio" element={<Protegida roles={ROLES_EXPEDIENTE}><Documento tipo="dictamen" /></Protegida>} />
-              <Route path="/listados" element={<Protegida roles={[COMITE, CAPITAN]}><Listados /></Protegida>} />
-              <Route path="/resultados" element={<Protegida roles={[COMITE, CAPITAN, JURIDICO]}><Resultados /></Protegida>} />
+              <Route path="/listados" element={<Protegida roles={[COMITE, COORDINADOR]}><Listados /></Protegida>} />
+              <Route path="/resultados" element={<Protegida roles={[COMITE, COORDINADOR, JURIDICO]}><Resultados /></Protegida>} />
               <Route path="/contratos" element={<Protegida roles={[JURIDICO]}><Contratos /></Protegida>} />
-              <Route path="/adhesion" element={<Protegida roles={[COMITE, CAPITAN]}><ContratosAdhesion /></Protegida>} />
-              <Route path="/formalizacion" element={<Protegida roles={[COMITE, CAPITAN]}><Formalizacion /></Protegida>} />
-              <Route path="/beneficiarios" element={<Protegida roles={[COMITE, CAPITAN, DIRECCION]}><Beneficiarios /></Protegida>} />
+              <Route path="/adhesion" element={<Protegida roles={[COMITE, COORDINADOR]}><ContratosAdhesion /></Protegida>} />
+              <Route path="/formalizacion" element={<Protegida roles={[COMITE, COORDINADOR]}><Formalizacion /></Protegida>} />
+              <Route path="/beneficiarios" element={<Protegida roles={[COMITE, COORDINADOR, DIRECCION]}><Beneficiarios /></Protegida>} />
               {/* Expediente completo por carpetas: lo abren todos los roles que le agregan documentos (ROLES_EXPEDIENTE) */}
               <Route path="/expedientes" element={<Protegida roles={ROLES_EXPEDIENTE}><Expedientes /></Protegida>} />
               <Route path="/expediente/:folio" element={<Protegida roles={ROLES_EXPEDIENTE}><Expediente /></Protegida>} />
@@ -625,18 +625,18 @@ export default function App() {
               <Route path="/seguimiento" element={<Protegida roles={[TECNICO]}><Seguimiento /></Protegida>} />
               <Route path="/planta" element={<Protegida roles={[VIVERO]}><EntregaPlanta /></Protegida>} />
               {/* Módulo 4 · Finanzas */}
-              <Route path="/ministraciones" element={<Protegida roles={[COMITE, CAPITAN]}><Ministraciones /></Protegida>} />
+              <Route path="/ministraciones" element={<Protegida roles={[COMITE, COORDINADOR]}><Ministraciones /></Protegida>} />
               <Route path="/solicitudes-cheque" element={<Protegida roles={[SERVICIOS]}><SolicitudesCheque /></Protegida>} />
               <Route path="/pagos" element={<Protegida roles={[FINANZAS]}><Pagos /></Protegida>} />
               <Route path="/nomina" element={<Protegida roles={[FINANZAS]}><Nomina /></Protegida>} />
               <Route path="/pagos-disponibles" element={<Protegida roles={[DELEGACION]}><PagosDisponibles /></Protegida>} />
               <Route path="/reintegros" element={<Protegida roles={[JURIDICO]}><Reintegros /></Protegida>} />
-              <Route path="/sanciones" element={<Protegida roles={[COMITE, CAPITAN]}><Sanciones /></Protegida>} />
+              <Route path="/sanciones" element={<Protegida roles={[COMITE, COORDINADOR]}><Sanciones /></Protegida>} />
               {/* Módulo 5 · Cierre */}
               <Route path="/verificacion-final" element={<Protegida roles={[DELEGACION]}><VerificacionFinal /></Protegida>} />
-              <Route path="/cierre" element={<Protegida roles={[COMITE, CAPITAN]}><CierreExpedientes /></Protegida>} />
-              <Route path="/padron" element={<Protegida roles={[COMITE, CAPITAN]}><PadronUnico /></Protegida>} />
-              <Route path="/certificados" element={<Protegida roles={[COMITE, CAPITAN]}><Certificados /></Protegida>} />
+              <Route path="/cierre" element={<Protegida roles={[COMITE, COORDINADOR]}><CierreExpedientes /></Protegida>} />
+              <Route path="/padron" element={<Protegida roles={[COMITE, COORDINADOR]}><PadronUnico /></Protegida>} />
+              <Route path="/certificados" element={<Protegida roles={[COMITE, COORDINADOR]}><Certificados /></Protegida>} />
               {/* Restauración Hidrológico-Forestal · visita de campo de la Delegación Regional (HU-2.2-01) */}
               <Route path="/diagnostico" element={<Protegida roles={[DELEGACION]}><DiagnosticoCampo /></Protegida>} />
               {/* Documentos en PDF: diagnostico y dictamen-tecnico */}

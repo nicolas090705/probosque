@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -10,7 +10,7 @@ from aprobacion.models import Formalizacion
 from registro.models import Convocatoria, Programa, Solicitud
 from registro.plazos import sumar_dias_habiles
 
-from .models import Reporte, ValePlanta, mes_de, periodos_del_contrato
+from .models import Reporte, ValePlanta, mes_de, meses_de_cumplimiento, periodos_del_contrato
 
 
 def pdf(nombre='archivo.pdf'):
@@ -53,6 +53,17 @@ class BaseSeguimiento(APITestCase):
         return [h.get('evento') for h in self.solicitud.historial]
 
 
+class MesesDeCumplimientoTests(BaseSeguimiento):
+    def test_tantos_reportes_como_meses_de_cumplimiento(self):
+        self.assertEqual(meses_de_cumplimiento(date(2026, 1, 15), date(2026, 6, 15)), 5)
+        self.assertEqual(meses_de_cumplimiento(date(2026, 1, 15), date(2026, 6, 20)), 6)  # mes empezado cuenta
+        self.assertEqual(meses_de_cumplimiento(date(2026, 11, 1), date(2027, 2, 1)), 3)
+        self.assertEqual(meses_de_cumplimiento(date(2026, 3, 10), date(2026, 3, 30)), 1)
+        f = self.formalizar(firmado=date(2026, 11, 20))
+        f.fecha_limite_obligaciones = date(2027, 4, 20)
+        self.assertEqual(periodos_del_contrato(f), ['2026-11', '2026-12', '2027-01', '2027-02', '2027-03'])
+
+
 class ReportesTests(BaseSeguimiento):
     """HU-3.1-01 · Reportes de cumplimiento."""
 
@@ -90,15 +101,17 @@ class ReportesTests(BaseSeguimiento):
         bitacora = self.client.get(f'/api/reportes/?solicitud={self.solicitud.id}').data
         self.assertEqual(bitacora[0]['tipo_texto'], 'Reporte periódico')
 
-    def test_no_se_repite_ni_se_adelanta_un_periodo(self):
-        self.formalizar()
+    def test_no_se_repite_y_solo_los_meses_del_contrato(self):
+        formalizacion = self.formalizar()
         self.entrar_como_beneficiario()
         self.assertEqual(self.enviar().status_code, 200)
         r = self.enviar()
         self.assertEqual(r.status_code, 400)
         self.assertIn('Ya enviaste el reporte', str(r.data['periodo']))
         siguiente = mes_de(self.hoy + timedelta(days=32))
-        self.assertEqual(self.enviar(periodo=siguiente).status_code, 400)  # mes que no ha llegado
+        self.assertEqual(self.enviar(periodo=siguiente).status_code, 200)  # sin restricción de tiempo
+        despues = mes_de(formalizacion.fecha_limite_obligaciones + timedelta(days=40))
+        self.assertEqual(self.enviar(periodo=despues).status_code, 400)  # fuera de los meses de cumplimiento
         antes_de_firmar = mes_de(self.hoy - timedelta(days=150))
         self.assertEqual(self.enviar(periodo=antes_de_firmar).status_code, 400)
         self.assertEqual(self.enviar(periodo='2026-13').status_code, 400)

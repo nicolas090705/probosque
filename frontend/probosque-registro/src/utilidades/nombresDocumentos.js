@@ -21,7 +21,11 @@ export function etiquetaCorta(etiqueta) {
 }
 
 // Etiqueta del campo de archivo (tipo = id del campo) en el formulario del programa; si no existe, el id
+// Documentos que genera el sistema (no son un campo del formulario)
+const DOCUMENTOS_DEL_SISTEMA = { registroDatos: "Registro de datos de la solicitud" };
+
 export function etiquetaDeDocumento(programa, tipo) {
+  if (DOCUMENTOS_DEL_SISTEMA[tipo]) return DOCUMENTOS_DEL_SISTEMA[tipo];
   const campo = formularioDePrograma(programa)?.campos.find((c) => c.id === tipo);
   return etiquetaCorta(campo?.etiqueta) || tipo;
 }
@@ -40,3 +44,11 @@ export function nombreDocumento({ programa, tipo, folio, original, numero = 1 })
 // File con el nombre nuevo (el contenido es el mismo)
 export const renombrarArchivo = (archivo, datos) =>
   new File([archivo], nombreDocumento({ ...datos, original: archivo.name }), { type: archivo.type });
+
+// ¿Es el archivo del polígono del predio? (GeoJSON, KML, KMZ o Shapefile en .zip). En el cotejo se previsualiza
+// como mapa en vez de PDF (componentes/VistaPreviaDocumento.jsx).
+const TIPO_POLIGONO = "validacionSig"; // igual que Documento.TIPO_POLIGONO en Django
+const EXTENSIONES_GEO = ["geojson", "json", "kml", "kmz", "zip"];
+export const esArchivoGeografico = (doc) =>
+  doc.tipo === TIPO_POLIGONO ||
+  EXTENSIONES_GEO.includes(String(doc.nombreOriginal || doc.nombre || "").toLowerCase().split(".").pop());
