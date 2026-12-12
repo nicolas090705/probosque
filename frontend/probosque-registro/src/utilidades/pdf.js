@@ -100,9 +100,14 @@ async function construirPdf(documento) {
 
   // Firmas, una al lado de otra
   if (documento.firmas?.length) {
-    reservar(72); // espacio para firmar + renglón + nombre
-    y += 48;
     const columna = util / documento.firmas.length;
+    // Un sello de varias líneas (fecha, huella) necesita más espacio arriba del renglón
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(8.5);
+    const lineasSello = Math.max(0, ...documento.firmas.map((f) => (f.sello ? pdf.splitTextToSize(f.sello, columna - 24).length : 0)));
+    const extra = Math.max(0, lineasSello - 3) * 10;
+    reservar(72 + extra); // espacio para firmar + renglón + nombre
+    y += 48 + extra;
     documento.firmas.forEach((firma, i) => {
       const x = MARGEN + columna * i;
       pdf.setDrawColor(...TINTA);
@@ -111,7 +116,18 @@ async function construirPdf(documento) {
       pdf.setFont("helvetica", "normal");
       pdf.setFontSize(8.5);
       pdf.setTextColor(...GRIS);
-      pdf.text(pdf.splitTextToSize(firma, columna - 24), x + columna / 2, y + 12, { align: "center" });
+      const texto = typeof firma === "string" ? firma : firma.texto;
+      if (firma.sello) {
+        // Firma electrónica: sello en verde encima del renglón, donde iría la firma a mano
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(8.5);
+        pdf.setTextColor(...VERDE);
+        const lineas = pdf.splitTextToSize(firma.sello, columna - 24);
+        pdf.text(lineas, x + columna / 2, y - 8 - (lineas.length - 1) * 10, { align: "center" });
+        pdf.setFont("helvetica", "normal");
+        pdf.setTextColor(...GRIS);
+      }
+      pdf.text(pdf.splitTextToSize(texto, columna - 24), x + columna / 2, y + 12, { align: "center" });
     });
   }
 

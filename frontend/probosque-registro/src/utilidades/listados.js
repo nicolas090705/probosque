@@ -28,10 +28,16 @@ export function ordenCronologico(solicitudes) {
 // la que se registró antes. El puntaje lo manda Django en solicitud.prioridad: el del dictamen técnico (MFS)
 // o el de los criterios de priorización que marca el Comité. Las que todavía no tienen puntaje van al final,
 // y si nadie tiene (Restauración: la RO manda asignar por fecha de registro) queda el orden cronológico.
-export const puntajeDe = (s) => s.prioridad?.puntaje ?? s.puntajeTecnico ?? null;
+// Si Django mandó la regla, manda ella: en Restauración el dictamen técnico también trae un puntaje (sus
+// criterios de preferencia), pero la regla FECHA dice que no ordena. puntajeTecnico solo se usa sin regla.
+export const puntajeDe = (s) => (s.prioridad ? s.prioridad.puntaje : s.puntajeTecnico) ?? null;
 
-// MFS (RO 8.1.1.1): los predios de dependencias públicas quedan en lista de espera → al final, sin importar el puntaje.
-export const esPredioPublico = (s) => s.predioPublico === "Sí";
+// Los predios de dependencias públicas quedan en lista de espera → al final, sin importar el puntaje.
+//   MFS (RO 8.1.1.1): lo declara el formulario (predioPublico).
+//   Restauración (RO 8.1.2 m): lo contesta el Área Técnica en el dictamen técnico (criterio m en "No").
+export const esPredioPublico = (s) =>
+  s.predioPublico === "Sí" ||
+  (s.programa === "restauracion" && (s.desglosePuntaje ?? []).some((c) => c.criterio === "8.1.2 m)" && !c.cumple));
 
 export function ordenPrioridad(solicitudes) {
   const puntaje = (s) => (puntajeDe(s) === null ? -1 : Number(puntajeDe(s)));
@@ -66,3 +72,11 @@ export function asignarPresupuesto(solicitudes, techo) {
 // Folio de proyecto de las solicitudes aprobadas: PS-2026-P001, PS-2026-P002...
 export const folioProyecto = (siglas, ejercicio, consecutivo) =>
   `${siglas}-${ejercicio}-P${String(consecutivo).padStart(3, "0")}`;
+
+// Factibles que llegaron después de aprobar el listado: no están en la foto del listado definitivo.
+// Quedan en lista de espera (RO 8.1.2): el Comité puede reabrir el listado o usarlas en una sustitución (RO 10.2 b).
+//   preliminar: factibles de hoy, ya ordenadas por prioridad · filasAprobadas: foto guardada al aprobar
+export function factiblesTardias(preliminar, filasAprobadas = []) {
+  const enListado = new Set(filasAprobadas.map((f) => f.id));
+  return preliminar.filter((s) => !enListado.has(s.id));
+}

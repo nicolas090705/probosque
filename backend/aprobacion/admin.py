@@ -1,6 +1,17 @@
 from django.contrib import admin
 
-from .models import Contrato, Dictamen, Listado, Priorizacion
+from .models import (
+    Contrato, DiagnosticoTecnico, Dictamen, EvidenciaDiagnostico, Listado, Priorizacion, SuperficieConcepto,
+    ZonaEspecial,
+)
+
+
+@admin.register(ZonaEspecial)
+class ZonaEspecialAdmin(admin.ModelAdmin):
+    """HU-2.2-01: capas del SIG. Se cargan con el comando cargar_zonas; aquí solo se consultan o se borran."""
+    list_display = ['nombre', 'tipo', 'fuente']
+    list_filter = ['tipo']
+    search_fields = ['nombre']
 
 
 @admin.register(Dictamen)
@@ -18,6 +29,25 @@ class ListadoAdmin(admin.ModelAdmin):
 @admin.register(Contrato)
 class ContratoAdmin(admin.ModelAdmin):
     list_display = ['solicitud', 'superficie', 'generado_el', 'validado_el']
+
+
+class SuperficieConceptoInline(admin.TabularInline):
+    model = SuperficieConcepto
+    extra = 0
+
+
+class EvidenciaDiagnosticoInline(admin.TabularInline):
+    model = EvidenciaDiagnostico
+    extra = 0
+
+
+@admin.register(DiagnosticoTecnico)
+class DiagnosticoTecnicoAdmin(admin.ModelAdmin):
+    """HU-2.2-01. Se registra desde la pantalla de la Delegación; aquí solo se consulta."""
+    list_display = ['solicitud', 'fecha_visita', 'tecnico', 'cobertura_arborea', 'resultado']
+    list_filter = ['resultado', 'zona_climatica']
+    readonly_fields = ['superficie_poligono', 'resultado', 'motivos']
+    inlines = [SuperficieConceptoInline, EvidenciaDiagnosticoInline]
 
 
 @admin.register(Priorizacion)

@@ -64,3 +64,17 @@
 .fo-acciones.fo-acciones--junto {
   margin-top: 0;
 }
+
+/* Formularios de campo (Restauración): el fieldset solo agrupa para poder deshabilitar todo de una vez */
+.dc-fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.dc-fieldset:disabled { opacity: 0.6; }
+
+/* HU-5.2-01: firma electrónica del acta de verificación */
+.vf-firma { display: flex; gap: 8px; align-items: flex-start; font-weight: 600; }
+.vf-firma input { margin-top: 4px; }
+.vf-huella { display: block; margin-top: 6px; overflow-wrap: anywhere; }
+
+/* HU-2.2-01: cómo entrega la poligonal la Delegación Regional */
+.dc-etiqueta { display: block; font-weight: 700; margin-bottom: 6px; }
+.dc-modos { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 10px; }
+.dc-modos label { display: flex; gap: 6px; align-items: center; font-weight: 500; }

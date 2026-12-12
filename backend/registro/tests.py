@@ -140,17 +140,24 @@ class ApiRegistroTests(APITestCase):
         r = self.client.post('/api/solicitudes/', self.datos_solicitud(cerrada.id), format='json')
         self.assertEqual(r.status_code, 400)
 
-    def test_rechaza_clabe_invalida(self):
+    def test_acepta_cualquier_clabe(self):
         convocatoria_id = self.publicar_convocatoria().data['id']
         datos = self.datos_solicitud(convocatoria_id, datos_programa={'clabe': '123456789012345678'})
         r = self.client.post('/api/solicitudes/', datos, format='json')
-        self.assertEqual(r.status_code, 400)
-        self.assertIn('clabe', r.data['datos_programa'])
+        self.assertEqual(r.status_code, 201, r.data)
 
     def test_estado_no_se_puede_mandar_desde_la_api(self):
         convocatoria_id = self.publicar_convocatoria().data['id']
         r = self.client.post('/api/solicitudes/', self.datos_solicitud(convocatoria_id, estado='NO_FACTIBLE'), format='json')
         self.assertEqual(r.data['estado'], 'RECIBIDA')
+
+    def test_ventanilla_registra_y_queda_en_el_historial(self):
+        # HU-1.2-02: la Delegación captura la solicitud de quien llega en persona
+        convocatoria_id = self.publicar_convocatoria().data['id']
+        r = self.client.post('/api/solicitudes/', self.datos_solicitud(convocatoria_id, origen='VENTANILLA'), format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(r.data['origen'], 'VENTANILLA')
+        self.assertIn('ventanilla', r.data['historial'][0]['nota'])
 
     # ---------- HU-1.3-01: polígono del predio ----------
 
@@ -181,6 +188,9 @@ class ApiRegistroTests(APITestCase):
         lon, lat = s['ubicacion']['coordinates']
         self.assertAlmostEqual(lon, -98.7385, places=3)  # centro del predio, en Amecameca
         self.assertAlmostEqual(lat, 19.118, places=3)
+        # 0.007° × 0.006° cerca de Amecameca ≈ 735 m × 665 m ≈ 49 ha (para compararlas con las declaradas)
+        self.assertTrue(45 < s['superficie_poligono'] < 52, s['superficie_poligono'])
+        self.assertIsNone(self.client.get(f'/api/solicitudes/{self.nueva_solicitud_api()}/').data['superficie_poligono'])
 
     def test_rechaza_archivo_sig_que_no_es_poligono(self):
         r = self.subir_sig(self.nueva_solicitud_api(), 'predio.kml', b'esto no es un kml')
@@ -208,12 +218,12 @@ class DatosPruebaTests(TestCase):
         call_command('datos_prueba', stdout=StringIO())
         call_command('datos_prueba', stdout=StringIO())  # la segunda vez no debe agregar nada
         solicitudes = Solicitud.objects.filter(correo__endswith='@datos-prueba.mx')
-        self.assertEqual(solicitudes.count(), 7)
+        self.assertEqual(solicitudes.count(), 8)
         self.assertEqual(Convocatoria.objects.count(), 6)  # una abierta por programa
         # Si a alguien le falta una (por ejemplo, la de MFS que se agregó después), solo carga esa
         solicitudes.get(correo='solicitante7@datos-prueba.mx').delete()
         call_command('datos_prueba', stdout=StringIO())
-        self.assertEqual(solicitudes.count(), 7)
+        self.assertEqual(solicitudes.count(), 8)
         estados = set(solicitudes.values_list('estado', flat=True))
         self.assertEqual(estados, {'RECIBIDA', 'SUBSANACION', 'EN_DICTAMEN', 'JURIDICO_FAVORABLE', 'NO_FACTIBLE'})
         self.assertFalse(solicitudes.filter(ubicacion__isnull=True).exists())  # el KML llenó la ubicación

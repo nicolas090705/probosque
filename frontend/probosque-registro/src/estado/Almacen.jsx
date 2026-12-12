@@ -1,5 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { pedir } from "../api/cliente";
+import { API_URL, pedir } from "../api/cliente";
+import { etiquetaDeDocumento, nombreDocumento, renombrarArchivo } from "../utilidades/nombresDocumentos";
+import { TIPO_REGISTRO_DATOS, contratoFirmadoDe, registroDatosDe } from "../utilidades/documentos";
+import { pdfComoArchivo } from "../utilidades/pdf";
+import { camposDeConvocatoria } from "../datos/camposFormulario";
 
 // El estado ya no vive en localStorage: se pide a la API de Django.
 // Este archivo traduce entre los nombres del frontend (camelCase) y los de la API (snake_case),
@@ -37,13 +41,24 @@ function convocatoriaDesdeApi(c) {
   };
 }
 
+// Cada documento se muestra con el requisito al que se subió y el folio: "CURP PEG-2026-0001.pdf"
+function documentosDesdeApi(s) {
+  const cuantos = {};
+  return s.documentos.map((d) => {
+    cuantos[d.tipo] = (cuantos[d.tipo] ?? 0) + 1;
+    const nombre = nombreDocumento({ programa: s.programa, tipo: d.tipo, folio: s.folio, original: d.nombre, numero: cuantos[d.tipo] });
+    return { id: d.id, tipo: d.tipo, nombre, nombreOriginal: d.nombre, url: d.archivo };
+  });
+}
+
 function solicitudDesdeApi(s) {
   const respuestas = { ...s.datos_programa };
+  const documentos = documentosDesdeApi(s);
   for (const [campoFront, campoApi] of Object.entries(COLUMNAS)) {
     respuestas[campoFront] = s[campoApi];
   }
   // Cada documento se muestra en el campo de archivo de donde salió (tipo = id del campo)
-  for (const documento of s.documentos) {
+  for (const documento of documentos) {
     const anterior = respuestas[documento.tipo];
     respuestas[documento.tipo] = anterior ? [].concat(anterior, documento.nombre) : documento.nombre;
   }
@@ -55,30 +70,42 @@ function solicitudDesdeApi(s) {
     convocatoriaId: s.convocatoria,
     programa: s.programa, // clave del programa: "plantaciones", "restauracion"...
     registradaEl: s.fecha_registro,
+    origen: s.origen, // "EN_LINEA" o "VENTANILLA" (HU-1.2-02)
+    superficiePoligono: s.superficie_poligono, // ha que mide el polígono subido (lo calcula PostGIS)
     estado: s.estado,
     limiteSubsanacion: s.limite_subsanacion,
     historial: s.historial,
     // Documentos con su URL para abrirlos (Recepción y Dictámenes)
-    documentos: s.documentos.map((d) => ({ id: d.id, tipo: d.tipo, nombre: d.nombre, url: d.archivo })),
+    documentos,
     ubicacion: s.ubicacion, // GeoJSON { type: "Point", coordinates: [longitud, latitud] } o null
     poligono: s.poligono, // GeoJSON MultiPolygon con los límites del predio (lo dibuja MapaPredio) o null
     limiteAvisoFaltantes: s.limite_aviso_faltantes, // N5: plazos calculados por Django
     fechaLimiteDictamen: s.fecha_limite_dictamen,
     // Dictámenes emitidos: [{ tipo: "TECNICO" | "JURIDICO", resultado, puntaje, fecha }]
     dictamenes: s.dictamenes ?? [],
-    puntajeTecnico: s.dictamenes?.find((d) => d.tipo === "TECNICO")?.puntaje ?? null,
+    puntajeTecnico: s.dictamenes?.find((d) => d.tipo === "TECNICO")?.puntaje ?? null, // ordena el listado (MFS y RHF)
+    desglosePuntaje: s.dictamenes?.find((d) => d.tipo === "TECNICO")?.desglose ?? [], // puntos por criterio
     // Área que dibujó el área técnica al revisar (GeoJSON Polygon) y sus hectáreas; MapaPredio la pinta sobre el predio
     areaTrazada: s.dictamenes?.find((d) => d.tipo === "TECNICO")?.area_trazada ?? null,
     areaTrazadaHa: s.dictamenes?.find((d) => d.tipo === "TECNICO")?.area_trazada_ha ?? null,
-    // HU-2.5-01: puntaje que ordena el listado (RO 8.1.2) · regla: DICTAMEN_TECNICO (MFS), CRITERIOS o FECHA
+    // HU-2.5-01: puntaje que ordena el listado (RO 8.1.2) · regla: DICTAMEN_TECNICO (MFS y RHF), CRITERIOS o FECHA
     prioridad: s.prioridad ?? { regla: "FECHA", puntaje: null },
-    // Monto calculado por Django con las RO (por ahora solo MFS): { conceptos, total, primera, segunda } o null
+    // Monto calculado por Django con las RO (por ahora MFS y Restauración): { conceptos, total, primera, segunda } o null
     apoyoCalculado: s.apoyo,
     // HU-2.5-01: datos de la aprobación del Comité (estado BENEFICIARIO); null mientras no sea beneficiaria
     folioProyecto: s.folio_proyecto,
     montoAprobado: s.monto_aprobado === null || s.monto_aprobado === undefined ? null : Number(s.monto_aprobado),
     fechaAprobacionComite: s.fecha_aprobacion_comite,
     fechaLimiteFirma: s.fecha_limite_firma, // RO 8.1.9.2 e: 10 días hábiles después de la aprobación
+    // RO RHF 8.1.1.2: PTRFI actualizado que debe entregar la persona beneficiaria; null si no aplica
+    ptrfiActualizado: s.ptrfi_actualizado
+      ? {
+          solicitadas: s.ptrfi_actualizado.solicitadas,
+          asignadas: s.ptrfi_actualizado.asignadas,
+          fechaLimite: s.ptrfi_actualizado.fecha_limite,
+          entregado: s.ptrfi_actualizado.entregado,
+        }
+      : null,
   };
 }
 
@@ -96,6 +123,26 @@ function cuentaBancariaDesdeApi(c) {
     contratoMancomunadoUrl: c.contrato_mancomunado || null,
     contratoMancomunadoNombre: nombreDeArchivo(c.contrato_mancomunado),
     registradaEl: c.fecha_registro,
+  };
+}
+
+// HU-2.8-01 · Contrato que firma en línea la persona beneficiaria (null si aún no se le envía)
+function firmaContratoDesdeApi(f) {
+  if (!f) return null;
+  return {
+    numero: f.numero,
+    folioProyecto: f.folio_proyecto,
+    contratoUrl: f.contrato || null, // vacío en contratos enviados antes de la firma en línea
+    contratoFirmadoUrl: f.contrato_firmado || null, // con el sello de quien ya firmó en línea
+    modelo: f.modelo ?? null, // modelo del documento para volver a generarlo firmado (null en contratos anteriores)
+    enviadoEl: f.enviado_el,
+    firmadoComiteEl: f.firmado_comite_el, // el Comité lo firma al generarlo (null en contratos anteriores)
+    firmadoEl: f.firmado_el, // firma de la persona: fecha y hora (ISO) o null
+    huella: f.huella,
+    segundaPersona: f.segunda_persona ?? "", // "" si no designó segunda persona beneficiaria
+    firmadoSegundaEl: f.firmado_segunda_el ?? null,
+    huellaSegunda: f.huella_segunda ?? "",
+    fechaLimiteFirma: f.fecha_limite_firma,
   };
 }
 
@@ -238,6 +285,7 @@ const reintegroDesdeApi = (r) => ({
 // { techo, montos: { [idSolicitud]: monto }, aprobadoEl, comprometido, disponible, filas }
 const LISTADO_VACIO = { techo: "", montos: {} };
 const numeroONada = (valor) => (valor === null || valor === undefined ? undefined : Number(valor));
+const numeroONulo = (valor) => (valor === null || valor === undefined ? null : Number(valor));
 
 function listadoDesdeApi(l) {
   return {
@@ -341,6 +389,27 @@ const verificacionDesdeApi = (v) => ({
   firmadaEl: v.firmada_el,
   sello: v.sello,
   selloValido: v.sello_valido,
+  // Solo Restauración (RO RHF 7.2 y 10.1 u): superficie medida, porcentaje y ajuste del apoyo; null en los demás
+  superficieTrabajada: numeroONulo(v.superficie_trabajada),
+  superficieAsignada: numeroONulo(v.superficie_asignada),
+  porcentaje: numeroONulo(v.porcentaje),
+  montoFinal: numeroONulo(v.monto_final),
+  conAjuste: Boolean(v.con_ajuste),
+  segundaMinistracion: numeroONulo(v.segunda_ministracion),
+});
+
+// GET /verificaciones-finales/guia/: motivo = por qué todavía no se puede verificar ("" = ya se puede).
+// compromisos null = los arma el frontend con el contrato del programa; Restauración los trae de Django.
+const guiaVerificacionDesdeApi = (g) => ({
+  programa: g.programa,
+  motivo: g.motivo,
+  compromisos: g.compromisos,
+  superficieAsignada: numeroONulo(g.superficie_asignada),
+  montoAprobado: numeroONulo(g.monto_aprobado),
+  primeraMinistracion: numeroONulo(g.primera_ministracion),
+  porcentajeMinimo: numeroONulo(g.porcentaje_minimo),
+  fechaLimiteActividades: g.fecha_limite_actividades ?? null,
+  fechaLimiteVerificacion: g.fecha_limite_verificacion ?? null,
 });
 
 // HU-5.1-01 y HU-5.3-01 · Cierre del expediente
@@ -448,9 +517,10 @@ export function ProveedorAlmacen({ children }) {
 
     // Solicitante · HU-1.2-01 y HU-1.3-01
     // respuestas: { campo: valor }   archivos: { campo: [File, File...] }
-    async registrarSolicitud(convocatoria, respuestas, archivos = {}) {
+    // origen: "EN_LINEA" (el solicitante) o "VENTANILLA" (la captura la Delegación, HU-1.2-02)
+    async registrarSolicitud(convocatoria, respuestas, archivos = {}, { origen = "EN_LINEA" } = {}) {
       // 1) Crear la solicitud con los datos (JSON)
-      const cuerpo = { convocatoria: convocatoria.id, datos_programa: {} };
+      const cuerpo = { convocatoria: convocatoria.id, origen, datos_programa: {} };
       for (const [campo, valor] of Object.entries(respuestas)) {
         if (campo in archivos) continue; // los archivos se suben en el paso 2
         if (COLUMNAS[campo]) cuerpo[COLUMNAS[campo]] = valor;
@@ -460,17 +530,31 @@ export function ProveedorAlmacen({ children }) {
 
       // 2) Subir cada archivo, ligado a la solicitud recién creada
       for (const [tipo, lista] of Object.entries(archivos)) {
-        for (const archivo of lista) {
+        for (const [i, archivo] of lista.entries()) {
           const datos = new FormData();
           datos.append("solicitud", creada.id);
           datos.append("tipo", tipo);
-          datos.append("archivo", archivo);
+          // Se guarda con el nombre del requisito y el folio, no con el que traía en la computadora
+          datos.append("archivo", renombrarArchivo(archivo, { programa: convocatoria.programa, tipo, folio: creada.folio, numero: i + 1 }));
           await pedir("/documentos/", { metodo: "POST", datos });
         }
       }
 
-      // 3) Volver a pedirla para tenerla completa, ya con sus documentos
-      const solicitud = solicitudDesdeApi(await pedir(`/solicitudes/${creada.id}/`));
+      // 3) El registro de datos en PDF, firmado por la Ventanilla, se integra al expediente
+      let solicitud = solicitudDesdeApi(await pedir(`/solicitudes/${creada.id}/`));
+      try {
+        const modelo = registroDatosDe({ solicitud, convocatoria, campos: camposDeConvocatoria(convocatoria) });
+        const datos = new FormData();
+        datos.append("solicitud", creada.id);
+        datos.append("tipo", TIPO_REGISTRO_DATOS);
+        datos.append("archivo", await pdfComoArchivo(modelo));
+        await pedir("/documentos/", { metodo: "POST", datos });
+        // 4) Volver a pedirla para tenerla completa, ya con todos sus documentos
+        solicitud = solicitudDesdeApi(await pedir(`/solicitudes/${creada.id}/`));
+      } catch (error) {
+        // La solicitud ya quedó registrada: no se pierde por el PDF; la Ventanilla lo ve sin él
+        console.error("No se integró el registro de datos al expediente:", error);
+      }
       setSolicitudes((actuales) => [...actuales, solicitud]);
       return solicitud;
     },
@@ -485,13 +569,30 @@ export function ProveedorAlmacen({ children }) {
     // Solicitante: atiende los faltantes dentro del plazo. Django pide el correo de la solicitud.
     // archivos: { campo: [File, ...] }. Cada campo que se manda sustituye a sus archivos anteriores.
     // Regresa la solicitud actualizada (la consulta sin cuenta la guarda en su propio estado).
-    async reenviarDocumentacion(id, archivos = {}, correo = "") {
+    // solicitud: { programa, folio } para nombrar los archivos (la consulta sin cuenta no está en la lista)
+    async reenviarDocumentacion(id, archivos = {}, correo = "", solicitud = solicitudes.find((s) => s.id === id)) {
       const datos = new FormData();
       datos.append("correo", correo);
       for (const [tipo, lista] of Object.entries(archivos)) {
-        for (const archivo of lista) datos.append(tipo, archivo); // mismo nombre de campo = varios archivos
+        for (const [i, archivo] of lista.entries()) {
+          const nuevo = solicitud
+            ? renombrarArchivo(archivo, { programa: solicitud.programa, tipo, folio: solicitud.folio, numero: i + 1 })
+            : archivo;
+          datos.append(tipo, nuevo); // mismo nombre de campo = varios archivos
+        }
       }
       return actualizar(await pedir(`/solicitudes/${id}/reenviar/`, { metodo: "POST", datos }));
+    },
+
+    // Beneficiario · RO RHF 8.1.1.2: entrega el PTRFI ajustado a la superficie asignada (PDF). Es el único documento
+    // que Django recibe después del cotejo; con él, Jurídica elabora el contrato (HU-2.7-01).
+    async entregarPtrfiActualizado(solicitudId, archivo) {
+      const datos = new FormData();
+      datos.append("solicitud", solicitudId);
+      datos.append("tipo", "ptrfiActualizado");
+      datos.append("archivo", archivo);
+      await pedir("/documentos/", { metodo: "POST", datos });
+      return actualizar(await pedir(`/solicitudes/${solicitudId}/`));
     },
 
     // Beneficiario · HU-2.9-01: sus datos bancarios (pide el token de su cuenta).
@@ -510,11 +611,50 @@ export function ProveedorAlmacen({ children }) {
       return cuentaBancariaDesdeApi(await pedir("/cuentas-bancarias/mia/", { metodo: "POST", datos, conToken: true }));
     },
 
+
+    // ---------- Lista oficial (HU-2.6-01) ----------
+    // Django ya regresa estos datos listos para mostrarse; solo se cambian las llaves a camelCase.
+    async leerListaOficial() {
+      return (await pedir("/publico/resultados/")).map((f) => ({
+        folioProyecto: f.folio_proyecto, programa: f.programa, clave: f.clave, ejercicio: f.ejercicio,
+        municipio: f.municipio, delegacion: f.delegacion, monto: f.monto,
+      }));
+    },
+
     // Instancia Ejecutora · HU-2.8-01: formalización del contrato.
     // { [idSolicitud]: { firmadoEl, contratoFirmadoUrl, contratoFirmadoNombre, fechaLimite, registradaEl } }
     async leerFormalizaciones() {
       const lista = await pedir("/formalizaciones/");
       return Object.fromEntries(lista.map((f) => [f.solicitud, formalizacionDesdeApi(f)]));
+    },
+    // HU-2.8-01 · La persona beneficiaria firma su contrato en línea (con el token de su cuenta)
+    // null si todavía no se le envía el contrato
+    async leerMiContrato() {
+      return firmaContratoDesdeApi(await pedir("/firma-contrato/mio/", { conToken: true }));
+    },
+    // como: "TITULAR" (la persona beneficiaria) o "SEGUNDA" (la segunda persona beneficiaria)
+    // Después de firmar se genera el PDF del contrato con su sello electrónico y se guarda en Django
+    async firmarMiContrato(solicitudId, como = "TITULAR") {
+      let firma = firmaContratoDesdeApi(
+        await pedir("/firma-contrato/firmar/", { metodo: "POST", datos: { acepto: true, como }, conToken: true })
+      );
+      if (firma.modelo) {
+        try {
+          const datos = new FormData();
+          datos.append("archivo", await pdfComoArchivo(contratoFirmadoDe(firma.modelo, firma)));
+          firma = firmaContratoDesdeApi(await pedir("/firma-contrato/pdf/", { metodo: "POST", datos, conToken: true }));
+        } catch (error) {
+          // La firma ya quedó registrada (con su huella); solo faltó el PDF
+          console.error("No se guardó el contrato firmado en PDF:", error);
+        }
+      }
+      actualizar(await pedir(`/solicitudes/${solicitudId}/`)); // la firma queda en el historial
+      return firma;
+    },
+    // Instancia Ejecutora: la firma en línea de la persona (null si no se ha enviado el contrato)
+    async firmaContratoDe(id) {
+      const respuesta = await pedir(`/formalizaciones/soportes/?solicitud=${id}`);
+      return firmaContratoDesdeApi(respuesta.firma_contrato);
     },
     // Soportes: los datos bancarios que capturó el beneficiario (null si todavía no los captura)
     async soportesDeFormalizacion(id) {
@@ -635,7 +775,7 @@ export function ProveedorAlmacen({ children }) {
       actualizar(await pedir(`/solicitudes/${solicitudId}/`));
       return creadas.map(ministracionDesdeApi);
     },
-    // Servicios Ambientales · HU-4.1-02: { tipo, archivo: File }
+    // Área Responsable del Programa (solicitud de pago) · HU-4.1-02: { tipo, archivo: File }
     async subirSoporteMinistracion(ministracion, { tipo, archivo }) {
       const datos = new FormData();
       datos.append("tipo", tipo);
@@ -782,19 +922,22 @@ export function ProveedorAlmacen({ children }) {
     },
 
     // Comité · HU-2.7-01: manda el contrato (PDF) al correo del beneficiario con la notificación de alta
-    async enviarContrato(id, archivo, numero, folioProyecto) {
+    // modelo: el documento con el que se generó el PDF; se guarda para generarlo firmado cuando la persona firme
+    async enviarContrato(id, archivo, numero, folioProyecto, modelo = null) {
       const datos = new FormData();
       datos.append("contrato", archivo);
+      if (modelo) datos.append("modelo", JSON.stringify(modelo));
       datos.append("numero", numero);
       datos.append("folio_proyecto", folioProyecto);
       return actualizar(await pedir(`/expedientes/${id}/enviar-contrato/`, { metodo: "POST", datos }));
     },
 
     // Unidad Jurídica · HU-2.4-01
-    async dictaminar(id, favorable, observaciones = "") {
+    // evaluacion: lista de requisitos legales de Restauración { JURIDICA: { e: true, ... } } (los demás programas: {})
+    async dictaminar(id, favorable, observaciones = "", evaluacion = {}) {
       await pedir("/dictamenes/", {
         metodo: "POST",
-        datos: { solicitud: id, tipo: "JURIDICO", resultado: favorable ? "FAVORABLE" : "DESFAVORABLE", observaciones },
+        datos: { solicitud: id, tipo: "JURIDICO", resultado: favorable ? "FAVORABLE" : "DESFAVORABLE", observaciones, evaluacion },
       });
       actualizar(await pedir(`/solicitudes/${id}/`)); // el dictamen cambió el estado: se pide de nuevo
     },
@@ -830,6 +973,61 @@ export function ProveedorAlmacen({ children }) {
       const dictamenes = await pedir(`/dictamenes/?solicitud=${id}&tipo=JURIDICO`);
       return dictamenes[0] ?? null; // la API los ordena del más reciente al más antiguo
     },
+    async dictamenTecnicoDe(id) {
+      const dictamenes = await pedir(`/dictamenes/?solicitud=${id}&tipo=TECNICO`);
+      return dictamenes[0] ?? null;
+    },
+
+    // ---------- Restauración Hidrológico-Forestal ----------
+
+    // Ventanilla · HU-2.1-01: venció la subsanación sin respuesta → la solicitud se desecha (RO RHF 8.1.1.2)
+    async desecharSolicitud(id) {
+      return actualizar(await pedir(`/expedientes/${id}/desechar/`, { metodo: "POST" }));
+    },
+
+    // Unidad Jurídica · HU-2.4-01: lista de requisitos legales (vacía en los programas que no la tienen)
+    evaluacionJuridica(id) {
+      return pedir(`/dictamenes/evaluacion-juridica/?solicitud=${id}`);
+    },
+
+    // Delegación Regional (visita de campo) · HU-2.2-01: lo que pidió, la lista de campo y el diagnóstico si ya existe
+    async diagnosticoDe(id) {
+      const [guia, registrados] = await Promise.all([
+        pedir(`/diagnosticos/guia/?solicitud=${id}`),
+        pedir(`/diagnosticos/?solicitud=${id}`),
+      ]);
+      return { guia, diagnostico: registrados[0] ?? null };
+    },
+    async leerDiagnosticos() {
+      return pedir("/diagnosticos/");
+    },
+    // Unidad Jurídica · HU-2.7-01 (RHF): superficie verificada en campo, la que asienta el contrato (RO RHF 8.1.7 g)
+    async superficieVerificada(id) {
+      const [diagnostico] = await pedir(`/diagnosticos/?solicitud=${id}`);
+      return diagnostico ? Number(diagnostico.superficie_verificada) : null;
+    },
+    // datos: { fechaVisita, tecnico, zonaClimatica, tipoVegetacion, coberturaArborea, sobrevivencia,
+    //          observaciones, respuestas, superficies, archivoPoligono: File|null, fotos: [File] }
+    async registrarDiagnostico(id, d) {
+      const datos = new FormData();
+      datos.append("solicitud", id);
+      datos.append("fecha_visita", d.fechaVisita);
+      datos.append("tecnico", d.tecnico);
+      datos.append("zona_climatica", d.zonaClimatica);
+      datos.append("tipo_vegetacion", d.tipoVegetacion);
+      datos.append("cobertura_arborea", d.coberturaArborea);
+      if (d.sobrevivencia !== "" && d.sobrevivencia !== null) datos.append("sobrevivencia", d.sobrevivencia);
+      datos.append("observaciones", d.observaciones ?? "");
+      datos.append("desviaciones", d.desviaciones ?? "");
+      datos.append("respuestas", JSON.stringify(d.respuestas)); // multipart no manda objetos: va como texto JSON
+      datos.append("superficies", JSON.stringify(d.superficies));
+      if (d.archivoPoligono) datos.append("archivo_poligono", d.archivoPoligono);
+      for (const foto of d.fotos ?? []) datos.append("fotos", foto);
+      const diagnostico = await pedir("/diagnosticos/registrar/", { metodo: "POST", datos });
+      actualizar(await pedir(`/solicitudes/${id}/`)); // cambia el polígono, el monto y el historial
+      return diagnostico;
+    },
+
 
     // Comité · HU-2.5-01: criterios de priorización de una solicitud (RO 8.1.2)
     // → { regla, explicacion, criterios: [{ clave, texto, opciones: [{ valor, etiqueta, puntos }] }],
@@ -849,8 +1047,13 @@ export function ProveedorAlmacen({ children }) {
     async leerVerificacionesFinales() {
       return porSolicitud(await pedir("/verificaciones-finales/"), verificacionDesdeApi);
     },
-    // { fecha, compromisos: [{ texto, cumplido }], resultado, observaciones, firmante, cargo, acta: File | null }
-    async firmarVerificacionFinal(solicitudId, { fecha, compromisos, resultado, observaciones, firmante, cargo, acta }) {
+    // Qué falta para la visita final y, en Restauración, compromisos, superficie asignada y plazos (RO RHF 10.1 t)
+    async leerGuiaVerificacion(solicitudId) {
+      return guiaVerificacionDesdeApi(await pedir(`/verificaciones-finales/guia/?solicitud=${solicitudId}`));
+    },
+    // { fecha, compromisos: [{ texto, cumplido }], resultado, observaciones, firmante, cargo, acta: File | null,
+    //   superficieTrabajada (solo Restauración) }
+    async firmarVerificacionFinal(solicitudId, { fecha, compromisos, resultado, observaciones, firmante, cargo, acta, superficieTrabajada }) {
       const datos = new FormData();
       datos.append("solicitud", solicitudId);
       datos.append("fecha", fecha);
@@ -860,6 +1063,9 @@ export function ProveedorAlmacen({ children }) {
       datos.append("firmante", firmante);
       datos.append("cargo", cargo);
       if (acta) datos.append("acta", acta);
+      if (superficieTrabajada !== undefined && superficieTrabajada !== null && superficieTrabajada !== "") {
+        datos.append("superficie_trabajada", superficieTrabajada);
+      }
       const verificacion = verificacionDesdeApi(await pedir("/verificaciones-finales/firmar/", { metodo: "POST", datos }));
       actualizar(await pedir(`/solicitudes/${solicitudId}/`));
       return verificacion;
@@ -878,6 +1084,23 @@ export function ProveedorAlmacen({ children }) {
       };
     },
     // [{ etapa, documento, listo, detalle }]
+    // HU-5.1-01 · Todos los archivos de la persona, de la solicitud al cierre. Los de la solicitud se nombran con su
+    // requisito y el folio, igual que en Recepción. solicitud: { id, programa, folio }
+    async documentosDeExpediente(solicitud) {
+      const lista = await pedir(`/cierres/documentos/?solicitud=${solicitud.id}`);
+      const cuantos = {};
+      return lista.map((d) => {
+        if (!d.tipo) return { ...d, extension: d.nombre.split(".").pop().toLowerCase() };
+        cuantos[d.tipo] = (cuantos[d.tipo] ?? 0) + 1;
+        const nombre = nombreDocumento({ programa: solicitud.programa, tipo: d.tipo, folio: solicitud.folio, original: d.nombre, numero: cuantos[d.tipo] });
+        return {
+          ...d,
+          documento: etiquetaDeDocumento(solicitud.programa, d.tipo),
+          nombre,
+          extension: d.nombre.split(".").pop().toLowerCase(),
+        };
+      });
+    },
     async expedienteDe(solicitudId) {
       return pedir(`/cierres/expediente/?solicitud=${solicitudId}`);
     },

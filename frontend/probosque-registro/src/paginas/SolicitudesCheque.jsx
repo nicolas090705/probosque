@@ -6,14 +6,16 @@ import { nombreSolicitante } from "../utilidades/resultados";
 import {
   ETIQUETA_MINISTRACION, TIPOS_SOPORTE, TONO_MINISTRACION, clabeCorta, nombreMinistracion, validarSoporte,
 } from "../utilidades/finanzas";
-import { fechaLarga, pesos } from "../utilidades/reglas";
+import { reciboMinistracionDe, solicitudChequeDe } from "../utilidades/documentos";
+import { pdfComoArchivo } from "../utilidades/pdf";
+import { fechaLarga, hoyISO, pesos } from "../utilidades/reglas";
 import "./Listados.css";
 import "./Contratos.css";
 import "./Formalizacion.css";
 import "./Finanzas.css";
 import "../componentes/ReportesCumplimiento.css"; // lista .rc-lista
 
-// HU-4.1-02 · Soportes de la solicitud de cheque (Departamento de Servicios Ambientales).
+// HU-4.1-02 · Soportes de la solicitud de cheque (Área Responsable del Programa, RO RHF 10.1 l y o; la HU la llama "Departamento de Servicios Ambientales").
 // Por cada ministración por pagar se integran y consultan los soportes, junto con lo que ya está en el expediente
 // (contrato firmado y datos bancarios). Cuando no falta nada, la solicitud de cheque se turna a Finanzas.
 export default function SolicitudesCheque() {
@@ -41,7 +43,7 @@ export default function SolicitudesCheque() {
   const datosDe = (m) => {
     const solicitud = solicitudes.find((s) => s.id === m.solicitud);
     const convocatoria = convocatorias.find((c) => c.id === solicitud?.convocatoriaId);
-    return { solicitud, nombre: solicitud ? nombreSolicitante(solicitud) : m.folio, programa: convocatoria?.programa ?? "" };
+    return { solicitud, convocatoria, nombre: solicitud ? nombreSolicitante(solicitud) : m.folio, programa: convocatoria?.programa ?? "" };
   };
   const porPagar = ministraciones.filter((m) => m.estado !== "PAGADA");
   const abiertaM = ministraciones.find((m) => m.id === abierta);
@@ -184,6 +186,22 @@ function Expediente({ ministracion: m, datos, onCerrar, onCambio }) {
     });
   };
 
+  // Los dos soportes de siempre los arma el sistema con los datos del expediente (sin redactar ni escanear)
+  const GENERABLES = { SOLICITUD_CHEQUE: solicitudChequeDe, RECIBO: reciboMinistracionDe };
+  const faltanGenerar = Object.keys(GENERABLES).filter((t) => !m.soportes.some((s) => s.tipo === t));
+  const generar = () =>
+    trabajar(async () => {
+      let actual = m;
+      for (const t of faltanGenerar) {
+        const documento = GENERABLES[t]({
+          ministracion: m, solicitud: datos.solicitud, convocatoria: datos.convocatoria,
+          cuenta: expediente?.cuenta, nombre: datos.nombre, hoy: hoyISO(),
+        });
+        actual = await subirSoporteMinistracion(actual, { tipo: t, archivo: await pdfComoArchivo(documento) });
+      }
+      onCambio(actual);
+    });
+
   const turnar = () =>
     trabajar(async () => {
       const turnada = await turnarMinistracion(m);
@@ -254,8 +272,19 @@ function Expediente({ ministracion: m, datos, onCerrar, onCambio }) {
         </p>
       ) : (
         <>
+          {faltanGenerar.length > 0 && (
+            <div className="fi-generar">
+              <p className="fo-nota">
+                El sistema genera en PDF, con los datos del expediente: {faltanGenerar.map((t) => TIPOS_SOPORTE[t]).join(" · ")}.
+              </p>
+              <button type="button" className="app-boton app-boton--primario" disabled={guardando || expediente === null} onClick={generar}>
+                {guardando ? "Generando..." : "Generar documentos"}
+              </button>
+            </div>
+          )}
+
           <form onSubmit={adjuntar} noValidate>
-            <h3 className="app-subtitulo">Adjuntar soporte</h3>
+            <h3 className="app-subtitulo">Adjuntar otro soporte (opcional)</h3>
             <div className="fo-campos">
               <div className="app-campo">
                 <label htmlFor="sc-tipo">Documento</label>

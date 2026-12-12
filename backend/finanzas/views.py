@@ -36,7 +36,7 @@ class MinistracionViewSet(viewsets.ReadOnlyModelViewSet):
       GET  /api/ministraciones/?solicitud=&estado=         → consulta (todos los roles)
       GET  /api/ministraciones/esquemas/?solicitud=<id>    → HU-4.1-01 esquemas que permiten las RO
       POST /api/ministraciones/asignar/ {solicitud, esquema} → HU-4.1-01 el Comité asigna el esquema
-      POST /api/ministraciones/<id>/soportes/ multipart     → HU-4.1-02 Servicios Ambientales adjunta un soporte
+      POST /api/ministraciones/<id>/soportes/ multipart     → HU-4.1-02 el Área Responsable del Programa adjunta un soporte
       POST /api/ministraciones/<id>/turnar/                 → HU-4.1-02 turna la solicitud de cheque a Finanzas
       POST /api/ministraciones/<id>/pagar/ multipart        → HU-4.1-03 Finanzas registra el cheque o depósito
       POST /api/ministraciones/<id>/notificar/              → HU-4.1-04 la Ventanilla avisa a la persona"""
@@ -103,7 +103,7 @@ class MinistracionViewSet(viewsets.ReadOnlyModelViewSet):
             ministracion.turnada_el = timezone.localdate()
             ministracion.save(update_fields=['estado', 'turnada_el'])
             ministracion.solicitud.anotar(
-                f'Servicios Ambientales integró los soportes de la solicitud de cheque de la ministración '
+                f'El Área Responsable del Programa integró los soportes de la solicitud de cheque de la ministración '
                 f'{ministracion.numero} (${ministracion.monto:,.2f}) y la turnó a la Dirección de Administración y Finanzas.',
                 evento='SOLICITUD_CHEQUE_TURNADA',
             )

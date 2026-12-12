@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from decimal import Decimal
 
 from django.contrib.gis.gdal.error import GDALException
@@ -19,11 +20,16 @@ from registro.models import Convocatoria, Solicitud, folios_de_proyecto
 from registro.serializers import SolicitudSerializer
 from registro.views import aplicar_regla
 
-from . import criterios_mfs, priorizacion
-from .models import Contrato, CuentaBancaria, Dictamen, Formalizacion, Listado, Priorizacion, Sustitucion, dictamenes_requeridos, hectareas, sobreposiciones_de
+from . import criterios_mfs, criterios_rhf, priorizacion
+from .models import (
+    Contrato, CuentaBancaria, DiagnosticoTecnico, Dictamen, FirmaContrato, Formalizacion, Listado, Priorizacion,
+    Sustitucion, dictamenes_requeridos, en_area_elegible, es_rhf, fecha_envio_contrato, hectareas, motivo_ptrfi,
+    motivo_sin_diagnostico, registrar_diagnostico, sobreposiciones_de, zonas_de,
+)
 from .notificaciones import avisar_alta_beneficiario, avisar_faltantes, enviar_contrato
 from .serializers import (
     AprobarListadoSerializer, BorradorListadoSerializer, ContratoSerializer, CuentaBancariaSerializer,
+    ContratoFirmadoSerializer, DiagnosticoTecnicoSerializer, FirmaContratoSerializer, FirmarContratoSerializer, RegistrarDiagnosticoSerializer,
     DatosBancariosSerializer, DictamenSerializer, FormalizacionSerializer, RegistrarFormalizacionSerializer,
     EnvioContratoSerializer, EvaluarPrioridadSerializer, FaltantesSerializer, GenerarContratoSerializer, ImportarListadoSerializer,
     ListadoSerializer, ReabrirListadoSerializer, SustitucionSerializer, ValidarContratoSerializer,
@@ -59,6 +65,13 @@ class ExpedienteViewSet(viewsets.GenericViewSet):
             respuesta.data['correo_enviado'] = avisar_faltantes(solicitud, faltantes)
         return respuesta
 
+    @extend_schema(request=None, responses=SolicitudSerializer)
+    @action(detail=True, methods=['post'])
+    def desechar(self, request, pk=None):
+        """POST /api/expedientes/<id>/desechar/ · venció la subsanación sin respuesta: pasa a no factible."""
+        solicitud = self.get_object()
+        return aplicar_regla(request, solicitud, solicitud.desechar_por_plazo_vencido)
+
     @extend_schema(request={'multipart/form-data': EnvioContratoSerializer}, responses=SolicitudSerializer)
     @action(detail=True, methods=['post'], url_path='enviar-contrato')
     def enviar_contrato(self, request, pk=None):
@@ -74,6 +87,16 @@ class ExpedienteViewSet(viewsets.GenericViewSet):
             ]})
         if datos.validated_data['folio_proyecto'] != solicitud.folio_proyecto:
             raise ValidationError({'folio_proyecto': [f'El folio de proyecto de esta solicitud es {solicitud.folio_proyecto}.']})
+        ptrfi = motivo_ptrfi(solicitud)  # RO RHF 8.1.1.2: el contrato se elabora con el PTRFI actualizado
+        if ptrfi:
+            raise ValidationError({'non_field_errors': [ptrfi]})
+        # HU-2.7-01: el Comité solo envía el contrato que la Unidad Jurídica estructuró y validó
+        contrato = Contrato.objects.filter(solicitud=solicitud).first()
+        if contrato is None or not contrato.validado_el:
+            raise ValidationError({'non_field_errors': [
+                'La Unidad Jurídica todavía no ' + ('genera' if contrato is None else 'valida')
+                + ' el contrato de adhesión (pantalla "Contratos", HU-2.7-01). Se envía cuando esté validado.'
+            ]})
         numero = datos.validated_data['numero']
         try:
             enviar_contrato(solicitud, datos.validated_data['contrato'], numero, datos.validated_data['folio_proyecto'])
@@ -83,8 +106,19 @@ class ExpedienteViewSet(viewsets.GenericViewSet):
                 {'non_field_errors': ['No se pudo enviar el correo. Revisa la configuración del correo e inténtalo de nuevo.']},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
+        # Copia del PDF enviado: la persona lo lee y lo firma desde su cuenta. Si ya lo firmó, no se reemplaza.
+        firma = FirmaContrato.objects.filter(solicitud=solicitud).first() or FirmaContrato(solicitud=solicitud)
+        if firma.firmado_el is None:
+            archivo = datos.validated_data['contrato']
+            archivo.seek(0)  # el correo ya lo leyó hasta el final
+            # El PDF ya trae el sello de firma electrónica del Comité (Contratos de adhesión → "Generar contrato firmado")
+            firma.numero, firma.enviado_el = numero, timezone.now()
+            firma.firmado_comite_el = firma.enviado_el
+            firma.modelo = datos.validated_data.get('modelo')
+            firma.contrato.save(f'{numero}.pdf', archivo, save=False)
+            firma.save()
         solicitud.anotar(
-            f'Contrato de adhesión {numero} enviado a {solicitud.correo}. '
+            f'Contrato de adhesión {numero} firmado por el Comité y enviado a {solicitud.correo}. '
             f'La persona ya forma parte del programa (folio de proyecto {datos.validated_data["folio_proyecto"]}).',
             evento='CONTRATO_ENVIADO',
         )
@@ -139,6 +173,8 @@ class DictamenViewSet(viewsets.ModelViewSet):
             raise ValidationError({'solicitud': ['No existe esa solicitud.']})
         if Dictamen.Tipo.TECNICO not in dictamenes_requeridos(solicitud):
             raise ValidationError({'solicitud': ['Este programa todavía no tiene dictamen técnico en el sistema.']})
+        if es_rhf(solicitud):
+            return Response(evaluacion_tecnica_rhf(solicitud))
 
         datos = solicitud.datos_programa or {}
         sobreposiciones = sobreposiciones_de(solicitud)
@@ -167,6 +203,159 @@ class DictamenViewSet(viewsets.ModelViewSet):
             'sobreposiciones': sobreposiciones,
             'tablas': tablas,
         })
+
+
+    @extend_schema(
+        parameters=[OpenApiParameter('solicitud', int, required=True, description='id de la solicitud')],
+        responses=None,
+    )
+    @action(detail=False, methods=['get'], url_path='evaluacion-juridica')
+    def evaluacion_juridica(self, request):
+        """GET /api/dictamenes/evaluacion-juridica/?solicitud=<id> · HU-2.4-01: lista de requisitos legales que
+        contesta la Unidad Jurídica. Por ahora solo Restauración (RO RHF 8.1.1.2); los demás programas regresan
+        tablas vacías y su dictamen jurídico sigue igual."""
+        solicitud = _solicitud_de(request)
+        if not es_rhf(solicitud):
+            return Response({'solicitud': solicitud.id, 'tablas': []})
+        from finanzas.models import bloqueo_de
+        bloqueo = bloqueo_de(solicitud.correo, solicitud.nombres, solicitud.primer_apellido, solicitud.segundo_apellido)
+        automaticos = {'f': bloqueo is None}
+        return Response({
+            'solicitud': solicitud.id,
+            'bloqueo': bloqueo and f'Reintegro con bloqueo de la solicitud {bloqueo.solicitud.folio}',
+            'tablas': [tabla_rhf('JURIDICA', [], automaticos)],
+        })
+
+
+def _solicitud_de(request):
+    try:
+        return Solicitud.objects.select_related('convocatoria__programa').get(pk=request.query_params.get('solicitud'))
+    except (Solicitud.DoesNotExist, ValueError, TypeError):
+        raise ValidationError({'solicitud': ['No existe esa solicitud.']})
+
+
+def tabla_rhf(clave, conceptos, automaticos, sugeridos=None):
+    """Una tabla de criterios de Restauración con la forma que usa la pantalla del dictamen (la misma de MFS).
+    automaticos = {inciso: bool} ya contestados por el sistema o por la visita de campo."""
+    sugeridos = sugeridos or {}
+    criterios = []
+    for inciso, texto, quien, _ in criterios_rhf.criterios_que_aplican(clave, conceptos):
+        automatico = inciso in automaticos and isinstance(automaticos[inciso], bool)
+        criterios.append({
+            'numero': inciso, 'texto': texto, 'si': 0, 'no': 0,
+            'automatico': automatico, 'valor': automaticos.get(inciso) if automatico else None,
+            'sugerido': sugeridos.get(inciso, False),
+            'origen': criterios_rhf.ORIGEN[quien],
+        })
+    return {'clave': clave, 'titulo': criterios_rhf.TABLAS[clave]['titulo'],
+            'tipo': criterios_rhf.TABLAS[clave]['tipo'], 'criterios': criterios}
+
+
+def _poligono_vigente(solicitud):
+    """El de la visita de campo si ya existe (es el definitivo); si no, el que se declaró al registrar."""
+    diagnostico = DiagnosticoTecnico.objects.filter(solicitud=solicitud).first()
+    return (diagnostico.poligono if diagnostico and diagnostico.poligono else None) or solicitud.poligono
+
+
+def evaluacion_tecnica_rhf(solicitud):
+    """Lo que necesita la pantalla del dictamen técnico de Restauración: el diagnóstico de campo, la superficie
+    medida, las sobreposiciones y las dos listas (selección y priorización) con lo automático ya contestado."""
+    diagnostico = DiagnosticoTecnico.objects.filter(solicitud=solicitud).first()
+    datos = solicitud.datos_programa or {}
+    if diagnostico is None:
+        return {'solicitud': solicitud.id, 'programa': 'restauracion', 'diagnostico': None, 'tablas': [],
+                'falta': 'La Delegación Regional todavía no registra el Diagnóstico Técnico de la visita de campo '
+                         '(HU-2.2-01). Sin él no se puede emitir el dictamen técnico.'}
+    conceptos = list(diagnostico.hectareas_por_concepto())
+    automaticos = diagnostico.respuestas_automaticas()
+    sobreposiciones = sobreposiciones_de(solicitud)
+    automaticos['SELECCION']['s'] = not sobreposiciones
+    automaticos.setdefault('PRIORIZACION', {})['i'] = en_area_elegible(diagnostico.poligono)  # capa SIG
+    grupos = [g for g in (datos.get('gruposPrioritarios') or []) if g != 'Ninguno']
+    sugeridos = {'PRIORIZACION': {'n': bool(grupos)}}
+    return {
+        'solicitud': solicitud.id,
+        'programa': 'restauracion',
+        'superficie_total': diagnostico.superficie_poligono,
+        'superficie_declarada': datos.get('superficieTotal'),
+        'superficie_minima': None,
+        'pide_superficie_arbolada': False,
+        'sobreposiciones': sobreposiciones,
+        'zonas': zonas_de(diagnostico.poligono),  # HU-2.2-01: cruce con las capas (ANP, Bosque de Agua...)
+        'diagnostico': DiagnosticoTecnicoSerializer(diagnostico).data,
+        'apoyo': solicitud.apoyo,
+        'tablas': [tabla_rhf(clave, conceptos, automaticos.get(clave, {}), sugeridos.get(clave))
+                   for clave in criterios_rhf.TABLAS_TECNICAS],
+    }
+
+
+class DiagnosticoViewSet(viewsets.ViewSet):
+    """HU-2.2-01 · Visita técnica y evaluación espacial (Delegación Regional, Restauración).
+      GET  /api/diagnosticos/?solicitud=<id>           → diagnósticos registrados
+      GET  /api/diagnosticos/guia/?solicitud=<id>      → lo que pidió y la lista de campo que le aplica
+      POST /api/diagnosticos/registrar/  (multipart)   → crea o corrige el diagnóstico"""
+
+    def list(self, request):
+        diagnosticos = DiagnosticoTecnico.objects.select_related('solicitud').prefetch_related('superficies', 'evidencias')
+        if request.query_params.get('solicitud'):
+            diagnosticos = diagnosticos.filter(solicitud_id=request.query_params['solicitud'])
+        return Response(DiagnosticoTecnicoSerializer(diagnosticos, many=True, context={'request': request}).data)
+
+    @extend_schema(parameters=[OpenApiParameter('solicitud', int, required=True)], responses=None)
+    @action(detail=False, methods=['get'])
+    def guia(self, request):
+        solicitud = _solicitud_de(request)
+        if not es_rhf(solicitud):
+            raise ValidationError({'solicitud': ['El Diagnóstico Técnico en el sistema es, por ahora, de Restauración.']})
+        from registro.apoyos import TARIFAS_RHF, hectareas_rhf_del_formulario
+        try:
+            pedidas = hectareas_rhf_del_formulario(solicitud.datos_programa or {})
+        except ValueError:
+            pedidas = {}
+        conceptos = list(pedidas)
+        campo = criterios_rhf.de_campo()
+        listas = []
+        for clave in criterios_rhf.TABLAS_TECNICAS:
+            tabla = tabla_rhf(clave, conceptos, {})
+            tabla['criterios'] = [c for c in tabla['criterios'] if c['numero'] in campo[clave]]
+            listas.append(tabla)
+        return Response({
+            'solicitud': solicitud.id,
+            'bloqueo': motivo_sin_diagnostico(solicitud),
+            # HU-2.2-01: capas que toca el predio (con su geometría para el mapa)
+            'zonas': zonas_de(_poligono_vigente(solicitud), con_geometria=True),
+            'conceptos': [{'concepto': c, 'nombre': TARIFAS_RHF[c][1], 'pedidas': ha, 'lleva_planta': TARIFAS_RHF[c][3]}
+                          for c, ha in pedidas.items()],
+            'listas': listas,
+            'plantas_por_hectarea': [
+                {'cobertura_hasta': tope, 'minimo': minimos, 'maximo': maximo}
+                for tope, minimos, maximo in criterios_rhf.PLANTAS_POR_HECTAREA
+            ],
+            'sobrevivencia_minima': criterios_rhf.SOBREVIVENCIA_MINIMA,
+        })
+
+    @extend_schema(request={'multipart/form-data': RegistrarDiagnosticoSerializer}, responses=DiagnosticoTecnicoSerializer)
+    @action(detail=False, methods=['post'])
+    def registrar(self, request):
+        datos = RegistrarDiagnosticoSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        d = dict(datos.validated_data)
+        try:
+            solicitud = Solicitud.objects.select_related('convocatoria__programa').get(pk=d.pop('solicitud'))
+        except Solicitud.DoesNotExist:
+            raise ValidationError({'solicitud': ['No existe esa solicitud.']})
+        superficies = d.pop('superficies')
+        fotos = request.FILES.getlist('fotos')
+        d.pop('fotos', None)
+        archivo = d.pop('archivo_poligono', None)
+        d.setdefault('sobrevivencia', None)
+        d.setdefault('observaciones', '')
+        d.setdefault('desviaciones', '')
+        try:
+            diagnostico = registrar_diagnostico(solicitud, d, superficies, fotos, archivo)
+        except DjangoValidationError as error:
+            raise ValidationError(getattr(error, 'message_dict', {'non_field_errors': error.messages}))
+        return Response(DiagnosticoTecnicoSerializer(diagnostico, context={'request': request}).data)
 
 
 class ListadoViewSet(viewsets.ViewSet):
@@ -354,6 +543,10 @@ class ContratoViewSet(viewsets.ViewSet):
         contrato = Contrato.objects.filter(solicitud_id=datos.validated_data['solicitud']).first()
         if contrato is None:
             raise ValidationError({'non_field_errors': ['Primero genera el contrato con la plantilla.']})
+        if not datos.validated_data['validado'] and any(
+                h.get('evento') == 'CONTRATO_ENVIADO' for h in contrato.solicitud.historial or []):
+            raise ValidationError({'non_field_errors': [
+                'El Comité ya envió este contrato a la persona beneficiaria: ya no se le quita la validación.']})
         contrato.validado_el = timezone.localdate() if datos.validated_data['validado'] else None
         return self._guardar(contrato)
 
@@ -447,9 +640,14 @@ class FormalizacionViewSet(viewsets.ViewSet):
     )
     @action(detail=False, methods=['get'])
     def soportes(self, request):
-        cuenta = CuentaBancaria.objects.filter(solicitud_id=request.query_params.get('solicitud')).first()
+        id_solicitud = request.query_params.get('solicitud')
+        cuenta = CuentaBancaria.objects.filter(solicitud_id=id_solicitud).first()
         datos = CuentaBancariaSerializer(cuenta, context={'request': request}).data if cuenta else None
-        return Response({'cuenta_bancaria': datos})
+        firma = FirmaContrato.objects.filter(solicitud_id=id_solicitud).first()
+        return Response({
+            'cuenta_bancaria': datos,
+            'firma_contrato': FirmaContratoSerializer(firma, context={'request': request}).data if firma else None,
+        })
 
     @extend_schema(request=RegistrarFormalizacionSerializer, responses=FormalizacionSerializer)
     @action(detail=False, methods=['post'])
@@ -464,11 +662,19 @@ class FormalizacionViewSet(viewsets.ViewSet):
         formalizacion = Formalizacion.objects.filter(solicitud=solicitud).first()
         correccion = formalizacion is not None
         formalizacion = formalizacion or Formalizacion(solicitud=solicitud)
+        # RO RHF 10.1 k: el contrato se firma y sella en papel a través de la Delegación Regional;
+        # aquí se registra la fecha de esa firma y se adjunta el contrato firmado escaneado (HU-2.8-01)
         formalizacion.firmado_el = d['firmado_el']
         formalizacion.fecha_limite_obligaciones = d['fecha_limite_obligaciones']
         formalizacion.causa_firma_tardia = d.get('causa_firma_tardia', '').strip()
         if d.get('contrato_firmado'):
             formalizacion.contrato_firmado = d['contrato_firmado']
+        elif not formalizacion.contrato_firmado:
+            # La persona lo firmó en su cuenta: el contrato firmado es el PDF que se le envió
+            # (el que lleva su sello electrónico si existe; si no, el PDF que se le envió)
+            firma = FirmaContrato.objects.filter(solicitud=solicitud, firmado_el__isnull=False).exclude(contrato='').first()
+            if firma:
+                formalizacion.contrato_firmado = (firma.contrato_firmado or firma.contrato).name
         formalizacion.registrada_el = timezone.localdate()
         try:
             formalizacion.full_clean()  # campos obligatorios + Formalizacion.clean()
@@ -485,6 +691,27 @@ class FormalizacionViewSet(viewsets.ViewSet):
             )
         return Response(FormalizacionSerializer(formalizacion, context={'request': request}).data)
 
+
+# ---------- HU-2.6-01 · Lista oficial pública (sin datos personales) ----------
+
+class PublicoViewSet(viewsets.ViewSet):
+    """GET /api/publico/resultados/ · Lista oficial de solicitudes aprobadas (RO 9.4.3 b: se publica en las
+    Delegaciones y en la página de PROBOSQUE). Solo datos públicos: folio de proyecto, programa, municipio y
+    monto. Sin nombres, CURP, correo, teléfono ni CLABE (distinción entre información pública y privada)."""
+
+    @action(detail=False, methods=['get'])
+    def resultados(self, request):
+        aprobadas = (Solicitud.objects.filter(estado=Solicitud.Estado.BENEFICIARIO)
+                     .select_related('convocatoria__programa').order_by('convocatoria__programa__nombre', 'folio_proyecto'))
+        return Response([
+            {'folio_proyecto': s.folio_proyecto, 'programa': s.convocatoria.programa.nombre,
+             'clave': s.convocatoria.programa.clave, 'ejercicio': s.convocatoria.ejercicio,
+             'municipio': s.municipio, 'delegacion': s.delegacion, 'monto': float(s.monto_aprobado or 0)}
+            for s in aprobadas
+        ])
+
+
+# ---------- HU-2.5-01 · Priorización (RO 8.1.2) y N21 · Sustituciones (RO 10.2) ----------
 
 class PriorizacionViewSet(viewsets.ViewSet):
     """HU-2.5-01 · Criterios de priorización del listado (RO 8.1.2). Ver priorizacion.py.
@@ -579,3 +806,75 @@ class SustitucionViewSet(viewsets.GenericViewSet, mixins.ListModelMixin):
         if entra is not None:
             avisar_alta_beneficiario(entra)  # como al aprobar el listado: su folio para crear la cuenta
         return Response(self.get_serializer(sustitucion).data, status=status.HTTP_201_CREATED)
+
+
+class FirmaContratoViewSet(viewsets.ViewSet):
+    """HU-2.8-01 · La persona beneficiaria consulta y firma su contrato de adhesión (pide su token).
+      GET  /api/firma-contrato/mio/    → el contrato enviado y si ya lo firmó (204 si todavía no se le envía)
+      POST /api/firma-contrato/firmar/ → {acepto: true, como: TITULAR | SEGUNDA}: lo firma con la fecha y hora de hoy
+      POST /api/firma-contrato/pdf/    → multipart {archivo}: el PDF con los sellos de quienes ya firmaron"""
+
+    permission_classes = [IsAuthenticated]
+
+    def _firma_de(self, request):
+        solicitud = CuentaBancariaViewSet._solicitud_de(request.user)
+        firma = FirmaContrato.objects.filter(solicitud=solicitud).first()
+        if firma is None and fecha_envio_contrato(solicitud):
+            # Contrato enviado antes de que existiera la firma en línea: se firma sin la copia del PDF
+            # La nota del envío dice "Contrato de adhesión CA-MFS-2026-P001 enviado a ..."
+            nota = next(h['nota'] for h in solicitud.historial if h.get('evento') == 'CONTRATO_ENVIADO')
+            encontrado = re.search(r'Contrato de adhesión (\S+) (?:firmado por el Comité y )?enviado', nota)
+            numero = encontrado.group(1) if encontrado else ''
+            firma = FirmaContrato.objects.create(solicitud=solicitud, numero=numero)
+        return firma
+
+    @extend_schema(request=None, responses={200: FirmaContratoSerializer, 204: None})
+    @action(detail=False, methods=['get'])
+    def mio(self, request):
+        firma = self._firma_de(request)
+        if firma is None:
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        return Response(FirmaContratoSerializer(firma, context={'request': request}).data)
+
+    @extend_schema(request=FirmarContratoSerializer, responses=FirmaContratoSerializer)
+    @action(detail=False, methods=['post'])
+    def firmar(self, request):
+        datos = FirmarContratoSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        como = datos.validated_data['como']
+        firma = self._firma_de(request)
+        if firma is None:
+            raise ValidationError({'non_field_errors': ['Todavía no se te envía el contrato de adhesión.']})
+        with transaction.atomic():
+            try:
+                firma.firmar(como)
+            except DjangoValidationError as error:
+                raise ValidationError({'non_field_errors': error.messages})
+            if como == FirmaContrato.SEGUNDA:
+                firma.solicitud.anotar(
+                    f'La segunda persona beneficiaria ({firma.solicitud.segunda_persona}) firmó en línea el contrato de '
+                    f'adhesión {firma.numero} (huella {firma.huella_segunda[:12]}…).',
+                    evento='CONTRATO_FIRMADO_SEGUNDA',
+                )
+            else:
+                firma.solicitud.anotar(
+                    f'La persona beneficiaria firmó en línea el contrato de adhesión {firma.numero} '
+                    f'(huella {firma.huella[:12]}…). Falta que la Instancia Ejecutora registre la formalización.',
+                    evento='CONTRATO_FIRMADO_BENEFICIARIO',
+                )
+        return Response(FirmaContratoSerializer(firma, context={'request': request}).data)
+
+    @extend_schema(request=ContratoFirmadoSerializer, responses=FirmaContratoSerializer)
+    @action(detail=False, methods=['post'])
+    def pdf(self, request):
+        """Después de firmar, React vuelve a generar el contrato (con el modelo que guardó el Comité) con el sello
+        electrónico de la persona y lo sube aquí. Cada firma nueva reemplaza al anterior: el último tiene todas."""
+        datos = ContratoFirmadoSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        firma = self._firma_de(request)
+        if firma is None or not (firma.firmado_el or firma.firmado_segunda_el):
+            raise ValidationError({'non_field_errors': ['Primero firma el contrato de adhesión.']})
+        if firma.contrato_firmado:
+            firma.contrato_firmado.delete(save=False)
+        firma.contrato_firmado.save(f'{firma.numero or firma.solicitud.folio}_firmado.pdf', datos.validated_data['archivo'])
+        return Response(FirmaContratoSerializer(firma, context={'request': request}).data)

@@ -71,7 +71,7 @@ SOLICITUDES = [
         'nombres': 'María', 'primer_apellido': 'López', 'segundo_apellido': 'Hernández',
         'tipo_persona': 'Propietario', 'delegacion': 'Amecameca', 'municipio': 'Amecameca',
         'datos': {**datos_comunes('Las Trancas', 'San Pedro Nexapa', '01218000098765432'),
-                  'superficieTotal': 35, 'restauracionIntegral': 35},
+                  'superficieTotal': 35, 'restauracionIntegral': 35, 'modalidadRestauracion': 'Modalidad dos'},
         'faltantes': 'La CURP no es legible y falta el documento de propiedad del terreno.',
     },
     {
@@ -96,6 +96,8 @@ SOLICITUDES = [
         'datos': {**datos_comunes('Cerro Gordo', 'Santa Cruz Tepexpan', '00218000077788899'),
                   'superficieTotal': 60, 'bosquesAgua': 60},
         'observaciones': 'El predio está en litigio agrario según el acta presentada (RO, requisitos de elegibilidad).',
+        # Restauración: la Unidad Jurídica contesta la lista de requisitos legales (RO RHF 8.1.1.2)
+        'evaluacion': {'JURIDICA': {'e': True, 'g': True, 'h': True, 'c2': True, 'i': True, 'k': False, 'n': True, 'o': True}},
     },
     {
         'programa': 'guardabosques', 'estado': 'RECIBIDA',
@@ -114,6 +116,16 @@ SOLICITUDES = [
                   'estudiosTecnicos': ['Maderable'], 'superficiePredio': 48,
                   'recursosNoMaderables': 'Pino y oyamel',
                   'gruposPrioritarios': ['Con enfermedades crónico degenerativas']},
+    },
+    {
+        # HU-2.2-01: Restauración lista para la visita de campo (Delegación Amecameca) y luego los dictámenes
+        'programa': 'restauracion', 'estado': 'EN_DICTAMEN',
+        'nombres': 'Ejido San Pedro', 'primer_apellido': 'Nexapa', 'delegacion': 'Amecameca',
+        'municipio': 'Amecameca',
+        'datos': {**datos_comunes('Las Trancas', 'San Pedro Nexapa', '01218000045645645'),
+                  'superficieTotal': 6, 'bosquesAgua': 4, 'preservacionReforestacion2024': 2,
+                  'beneficiadoOtroPrograma': 'No',
+                  'gruposPrioritarios': ['Mujeres o grupo de mujeres']},
     },
 ]
 
@@ -203,6 +215,7 @@ class Command(BaseCommand):
                     resultado=Dictamen.Resultado.FAVORABLE if estado == 'JURIDICO_FAVORABLE'
                     else Dictamen.Resultado.DESFAVORABLE,
                     observaciones=datos.get('observaciones', ''),
+                    evaluacion=datos.get('evaluacion', {}),
                 )
                 dictamen.full_clean()
                 dictamen.save()  # Dictamen.save() cambia el estado de la solicitud

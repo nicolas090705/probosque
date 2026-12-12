@@ -179,7 +179,7 @@ Primero aplica la migración nueva: `docker compose exec backend python manage.p
 Primero aplica la migración nueva: `docker compose exec backend python manage.py migrate`. Necesitas un beneficiario con contrato formalizado (ver arriba).
 
 1. **Comité → Ministraciones:** abre el expediente y asigna el esquema de pago que permiten las RO (en Guardabosques puedes elegir de 1 a 4 ministraciones).
-2. **Servicios Ambientales (`servicios@probosque.test`) → Solicitudes de cheque:** adjunta la solicitud de cheque y el recibo (PDF) y turna a Finanzas. Si falta algo, la pantalla dice qué (en Guardabosques, por ejemplo, un reporte mensual).
+2. **Área Responsable del Programa, solicitud de pago (`servicios@probosque.test`) → Solicitudes de cheque:** adjunta la solicitud de cheque y el recibo (PDF) y turna a Finanzas. Si falta algo, la pantalla dice qué (en Guardabosques, por ejemplo, un reporte mensual).
 3. **Finanzas (`finanzas@probosque.test`) → Pagos:** revisa los soportes y la CLABE, registra la forma de pago, la referencia, la fecha y el comprobante en PDF.
 4. **Ventanilla de la delegación del expediente → Pagos disponibles:** presiona **Notificar**; el correo se imprime en `docker compose logs backend`.
 5. **Unidad Jurídica → Reintegros:** registra causa, motivo, importe, la cuenta de PROBOSQUE y al menos un soporte. Con **bloqueo** (y su determinación en PDF) esa persona ya no puede registrar solicitudes nuevas.
@@ -187,11 +187,23 @@ Primero aplica la migración nueva: `docker compose exec backend python manage.p
 
 **Deberías ver** cada paso anotado en el historial. La segunda ministración no se turna hasta que la primera está pagada.
 
+### Escenario completo y estadísticas (Restauración Hidrológico-Forestal)
+
+```bash
+docker compose exec backend python manage.py cargar_zonas /docs/pruebas/zonas_ficticias.geojson --reemplazar
+docker compose exec backend python manage.py escenario_completo
+```
+
+El primero carga una capa **ficticia** de zonas (Bosque de Agua, área elegible, ANP y zona crítica) para probar el
+cruce geográfico; el segundo lleva un expediente de Restauración de principio a fin por la API y lo cierra; el
+tercero muestra cómo se suman los montos y el avance del Comité. El detalle y la tabla de concordancia con las
+historias de usuario están en `docs/FLUJO_Y_HISTORIAS.md` y `docs/restauracion/HISTORIAS_RHF.md`.
+
 ### Entrar al portal con cada rol
 
 El portal pide iniciar sesión y muestra solo las pantallas del rol (el detalle está en `frontend/probosque-registro/README.md`):
 
-- **Personal de PROBOSQUE:** en **Ingresar** están las cuentas de demostración (Dirección General, una ventanilla por delegación, Área Técnica, Unidad Jurídica, Comité, Viveros, Servicios Ambientales y Finanzas). Todas usan la contraseña `probosque2026`. Cada ventanilla solo ve los expedientes de su delegación.
+- **Personal de PROBOSQUE:** en **Ingresar** están las cuentas de demostración (Dirección General, una Delegación Regional por delegación (ventanilla y visitas de campo), Área Técnica, Unidad Jurídica, Comité (Secretaría Técnica), Presidencia del Comité, Viveros, Área Responsable del Programa (solicitud de pago), Finanzas). Todas usan la contraseña `probosque2026`. Cada ventanilla solo ve los expedientes de su delegación. El menú **Expedientes** abre el expediente como un árbol de carpetas (todos los roles menos el beneficiario y la Presidencia); cada rol solo ve las carpetas que la RO le asigna (`src/utilidades/carpetas.js`). Para revisar todo de inicio a fin usa `comite@probosque.test` (Secretaría Técnica, que integra el expediente): carpeta "Expediente completo".
 - **Solicitante de prueba:** en **Ingresar → Crea tu cuenta** usa el correo de la solicitud que quieras ver, de `solicitante1@datos-prueba.mx` a `solicitante7@datos-prueba.mx` (en el orden de la tabla), y entra a **Mis solicitudes**. Ahí están el estatus, el polígono en el mapa y el acuse en PDF.
 
 ### Volver a empezar desde cero

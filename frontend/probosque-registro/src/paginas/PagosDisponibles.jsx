@@ -82,6 +82,15 @@ export default function PagosDisponibles() {
             <div className="li-resumen--disponible"><dt>Avisados</dt><dd>{filas.length - pendientes}</dd></div>
           </dl>
 
+          {pendientes > 1 && (
+            <div className="fo-acciones">
+              {/* Lo más simple: un botón avisa a todos los que faltan, uno por uno */}
+              <button type="button" className="app-boton app-boton--primario" disabled={enviando !== null}
+                onClick={async () => { for (const m of filas.filter((f) => !f.notificadaEl)) await notificar(m); }}>
+                Avisar a todos ({pendientes})
+              </button>
+            </div>
+          )}
           <div className="li-tabla-caja">
             <table className="li-tabla">
               <thead>
@@ -104,6 +113,9 @@ export default function PagosDisponibles() {
                     <td>
                       {m.formaPagoTexto}
                       <small>{fechaLarga(m.pagadaEl)} · {m.formaPago === "CHEQUE" ? "Cheque" : "Rastreo"} {m.referencia}</small>
+                      {m.comprobanteUrl && (
+                        <small><a href={m.comprobanteUrl} target="_blank" rel="noreferrer">Comprobante de la transferencia</a></small>
+                      )}
                     </td>
                     <td>
                       {m.notificadaEl ? (

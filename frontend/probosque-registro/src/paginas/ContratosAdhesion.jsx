@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { nombrePrograma } from "../datos/catalogos";
 import { useAlmacen } from "../estado/Almacen";
-import { beneficiariosDe, contratoParaEnviar, porConvocatoria } from "../utilidades/contratos";
-import { contratoDe } from "../utilidades/documentos";
+import { beneficiariosDe, documentoContrato, porConvocatoria } from "../utilidades/contratos";
 import { descargarPdf, pdfComoArchivo } from "../utilidades/pdf";
 import { fechaLarga, hoyISO, pesos } from "../utilidades/reglas";
 import "./Listados.css"; // misma tabla que los listados del Comité
@@ -26,14 +25,9 @@ export default function ContratosAdhesion() {
   const enviados = filas.filter((f) => f.envio).length;
 
   // El mismo modelo de documento sirve para descargar y para enviar: así lo que se ve es lo que llega
-  const documentoDe = (f) =>
-    contratoDe({
-      solicitud: f.solicitud,
-      convocatoria: convocatorias.find((c) => c.id === f.convocatoriaId),
-      resultado: f,
-      contrato: contratoParaEnviar(f, f.solicitud, contratos[f.id], hoyISO()),
-      conValidacion: false,
-    });
+  // firmaComite: al generarlo, el Comité lo firma con la fecha y hora de ese momento
+  const documentoDe = (f, firmaComite = new Date().toISOString()) =>
+    documentoContrato(f, { convocatorias, contratos, hoy: hoyISO(), firmaComite });
 
   const ejecutar = async (f, accion) => {
     setTrabajando(f.id);
@@ -51,9 +45,9 @@ export default function ContratosAdhesion() {
     ejecutar(f, async () => {
       const documento = documentoDe(f);
       const archivo = await pdfComoArchivo(documento);
-      await enviarContrato(f.id, archivo, documento.folio, f.folioProyecto);
+      await enviarContrato(f.id, archivo, documento.folio, f.folioProyecto, documento);
       setAviso({
-        texto: `${f.folioProyecto}: contrato ${documento.folio} enviado a ${f.solicitud.correo} con la notificación de alta en el programa.`,
+        texto: `${f.folioProyecto}: contrato ${documento.folio} firmado por el Comité y enviado a ${f.solicitud.correo} con la notificación de alta en el programa.`,
       });
     });
 
@@ -134,6 +128,8 @@ export default function ContratosAdhesion() {
                 </tr>
                 {delGrupo.map((f) => {
                   const ocupado = trabajando === f.id;
+                  // HU-2.7-01: solo se envía el contrato que la Unidad Jurídica generó y validó
+                  const validado = Boolean(contratos[f.id]?.validadoEl);
                   return (
                     <tr key={f.id}>
                       <td className="li-folio">
@@ -150,11 +146,20 @@ export default function ContratosAdhesion() {
                           <li>Ventanilla: aceptada el {fechaLarga(f.fechas.ventanilla)}</li>
                           <li>Dictamen jurídico favorable: {fechaLarga(f.fechas.dictamen)}</li>
                           <li>Listado definitivo: {fechaLarga(f.fechas.listado)}</li>
+                          <li>
+                            {validado
+                              ? `Contrato validado por Jurídica: ${fechaLarga(contratos[f.id].validadoEl)}`
+                              : contratos[f.id]
+                                ? "Falta que la Unidad Jurídica valide el contrato (pantalla Contratos)"
+                                : "Falta que la Unidad Jurídica genere el contrato (pantalla Contratos)"}
+                          </li>
                         </ul>
                       </td>
                       <td className="li-numero">{f.monto > 0 ? pesos(f.monto) : "Solo planta"}</td>
                       <td>
-                        {f.envio ? (
+                        {f.firmaBeneficiario ? (
+                          <span className="app-etiqueta">Firmado por la persona el {fechaLarga(f.firmaBeneficiario.fecha)}</span>
+                        ) : f.envio ? (
                           <span className="app-etiqueta">Enviado el {fechaLarga(f.envio.fecha)}</span>
                         ) : (
                           <span className="app-etiqueta app-etiqueta--cerrada">Sin enviar</span>
@@ -165,11 +170,12 @@ export default function ContratosAdhesion() {
                           <button
                             type="button"
                             className={`app-boton ${f.envio ? "" : "app-boton--primario"}`}
-                            disabled={trabajando !== null}
-                            aria-label={`Generar y enviar el contrato de ${f.folioProyecto}`}
+                            disabled={trabajando !== null || !validado}
+                            title={validado ? undefined : "Primero la Unidad Jurídica genera y valida el contrato"}
+                            aria-label={`Generar el contrato firmado de ${f.folioProyecto} y enviarlo`}
                             onClick={() => enviar(f)}
                           >
-                            {ocupado ? "Enviando..." : f.envio ? "Reenviar contrato" : "Generar y enviar contrato"}
+                            {ocupado ? "Enviando..." : f.envio ? "Reenviar contrato firmado" : "Generar contrato firmado"}
                           </button>
                           <button
                             type="button"

@@ -18,20 +18,31 @@ export function mesLargo(periodo) {
   return nombre ? `${nombre} de ${anio}` : "";
 }
 
-// Meses que la persona puede reportar: del mes de la firma al mes actual, sin pasar de la fecha límite.
-// Los que ya envió no se ofrecen. Del más reciente al más antiguo (lo normal es reportar el mes en curso).
-export function periodosPendientes(firmadoEl, fechaLimite, hoy, enviados = []) {
-  const hasta = [mesDe(hoy), mesDe(fechaLimite)].sort()[0];
-  const periodos = [];
+// Cuántos meses dura el cumplimiento que se le asignó (de la firma a la fecha límite). Igual que Django:
+// un mes empezado cuenta completo (15/ene → 15/jun = 5; 15/ene → 20/jun = 6). Mínimo 1.
+export function mesesDeCumplimiento(firmadoEl, fechaLimite) {
+  const [a1, m1, d1] = String(firmadoEl).slice(0, 10).split("-").map(Number);
+  const [a2, m2, d2] = String(fechaLimite).slice(0, 10).split("-").map(Number);
+  const meses = (a2 - a1) * 12 + (m2 - m1) + (d2 > d1 ? 1 : 0);
+  return Math.max(1, meses);
+}
+
+// Los meses que se reportan: uno por cada mes de cumplimiento, empezando en el mes de la firma
+// (5 meses = 5 reportes). No depende de la fecha de hoy: se pueden entregar cuando la persona quiera.
+export function periodosDelContrato(firmadoEl, fechaLimite) {
   let [anio, mes] = mesDe(firmadoEl).split("-").map(Number);
-  for (let periodo = mesDe(firmadoEl); periodo && periodo <= hasta; ) {
-    if (!enviados.includes(periodo)) periodos.push(periodo);
+  const periodos = [];
+  for (let i = 0; i < mesesDeCumplimiento(firmadoEl, fechaLimite); i++) {
+    periodos.push(`${anio}-${String(mes).padStart(2, "0")}`);
     mes += 1;
     if (mes > 12) [anio, mes] = [anio + 1, 1];
-    periodo = `${anio}-${String(mes).padStart(2, "0")}`;
   }
-  return periodos.reverse();
+  return periodos;
 }
+
+// Los que todavía no envía, del más antiguo al más reciente
+export const periodosPendientes = (firmadoEl, fechaLimite, enviados = []) =>
+  periodosDelContrato(firmadoEl, fechaLimite).filter((p) => !enviados.includes(p));
 
 const extension = (archivo) => String(archivo?.name ?? "").toLowerCase().split(".").pop();
 const FORMATOS_SOPORTE = ["pdf", "jpg", "jpeg", "png"];

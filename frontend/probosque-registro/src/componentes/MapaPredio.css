@@ -46,6 +46,17 @@
   flex: none;
 }
 
+/* HU-2.2-01: trazo de la poligonal en campo */
+.ep-botones { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.ep-botones .ps-boton { padding: 8px 14px; }
+.ep-vertice {
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #ea580c;
+  box-shadow: 0 0 0 1px #7c2d12;
+  cursor: grab;
+}
+
 /* HU-2.3-01 · Medir un área en el mapa del dictamen técnico (MedirArea.jsx) */
 .ma-barra {
   display: flex;

@@ -832,3 +832,67 @@ h3 {
   .ruta li { padding: 4px 0 22px 46px; min-height: 54px; }
   .ruta li::after { top: 32px; bottom: 0; left: 15px; right: auto; width: 2px; height: auto; }
 }
+
+/* ---------- Campos: selects y áreas de texto con el mismo diseño que los inputs ----------
+   Antes solo los <input> tenían estilo; los <select> y <textarea> de los formularios se veían con el
+   diseño por omisión del navegador ("planos"). */
+.app-campo select,
+.app-campo textarea,
+.ps-observaciones textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1.5px solid #9fb0a3;
+  border-radius: var(--radio-control);
+  background: var(--superficie);
+  color: var(--tinta);
+  font: inherit;
+}
+.app-campo textarea,
+.ps-observaciones textarea { min-height: 96px; resize: vertical; }
+.app-campo select:hover,
+.app-campo textarea:hover,
+.ps-observaciones textarea:hover { border-color: var(--pino); }
+.app-campo input:focus-visible,
+.app-campo select:focus-visible,
+.app-campo textarea:focus-visible,
+.ps-observaciones textarea:focus-visible {
+  outline: 3px solid var(--musgo);
+  border-color: var(--pino);
+}
+.app-campo [aria-invalid="true"] { border-color: var(--rojo); }
+.app-campo input:disabled,
+.app-campo select:disabled,
+.app-campo textarea:disabled { background: #eef1ee; color: var(--tinta-suave); cursor: not-allowed; }
+
+/* Fundamento del dictamen jurídico (misma caja que la opinión técnica) */
+.ps-observaciones {
+  display: grid;
+  gap: 8px;
+  padding: 16px 32px;
+  border-top: 1px solid var(--linea);
+}
+.ps-observaciones label { font-weight: 700; }
+@media (max-width: 820px) { .ps-observaciones { padding: 16px 20px; } }
+
+/* Casillas y opciones dentro de un campo: tamaño natural (la regla de arriba las estiraba al 100%) */
+.app-campo input[type="checkbox"],
+.app-campo input[type="radio"] {
+  width: auto;
+  flex: none;
+  padding: 0;
+  accent-color: var(--pino);
+}
+
+/* HU-1.2-02: accesos de la ventanilla para registrar a quien llega en persona */
+.app-ventanilla {
+  max-width: calc(var(--ancho) - 48px);
+  margin: 24px auto -8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+@media (max-width: 640px) { .app-ventanilla { margin-inline: 16px; } }
+
+/* Texto de advertencia dentro de un dato (por ejemplo, polígono que no cuadra con lo declarado) */
+.app-texto-alerta { color: #9a3412; font-weight: 600; }

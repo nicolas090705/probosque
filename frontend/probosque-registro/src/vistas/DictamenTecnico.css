@@ -192,3 +192,8 @@
   }
   .dt-observaciones { padding: 16px 20px; }
 }
+
+/* Restauración: de dónde sale cada respuesta y motivos de un "No" obligatorio */
+.dt-marca--gris { background: var(--linea); color: var(--tinta-suave); }
+.dt-motivos { margin: 8px 0 0; padding-left: 20px; font-weight: 400; }
+.dt-enlaces { display: flex; flex-wrap: wrap; gap: 16px; margin: 12px 0 0; }

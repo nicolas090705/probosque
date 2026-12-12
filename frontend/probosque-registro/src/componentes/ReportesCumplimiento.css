@@ -48,3 +48,9 @@
 .rc-formulario {
   margin-top: 8px;
 }
+
+.rc-nota {
+  margin: 0;
+  color: var(--tinta-suave);
+  font-size: 0.9rem;
+}

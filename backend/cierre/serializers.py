@@ -6,13 +6,18 @@ from .models import Certificado, Cierre, VerificacionFinal
 class VerificacionFinalSerializer(serializers.ModelSerializer):
     """HU-5.2-01: lo que regresa /api/verificaciones-finales/ (acta es la URL del PDF)."""
     folio = serializers.CharField(source='solicitud.folio', read_only=True)
-    resultado_texto = serializers.CharField(source='get_resultado_display', read_only=True)
+    resultado_texto = serializers.CharField(read_only=True)  # en Restauración dice si hubo ajuste y el porcentaje
     sello_valido = serializers.BooleanField(read_only=True)
+    # Restauración (RO RHF 7.2 y 10.1 u): null en los demás programas
+    con_ajuste = serializers.BooleanField(read_only=True)
+    segunda_ministracion = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True, allow_null=True)
 
     class Meta:
         model = VerificacionFinal
         fields = ['solicitud', 'folio', 'fecha', 'compromisos', 'resultado', 'resultado_texto', 'observaciones',
-                  'acta', 'firmante', 'cargo', 'firmada_el', 'sello', 'sello_valido']
+                  'acta', 'firmante', 'cargo', 'firmada_el', 'sello', 'sello_valido',
+                  'superficie_trabajada', 'superficie_asignada', 'porcentaje', 'monto_final', 'con_ajuste',
+                  'segunda_ministracion']
 
 
 class FirmarVerificacionSerializer(serializers.Serializer):
@@ -25,6 +30,9 @@ class FirmarVerificacionSerializer(serializers.Serializer):
     firmante = serializers.CharField(max_length=200)
     cargo = serializers.CharField(max_length=150)
     acta = serializers.FileField(required=False, help_text='Acta o evidencia de la visita (PDF).')
+    superficie_trabajada = serializers.DecimalField(
+        max_digits=10, decimal_places=2, required=False, allow_null=True,
+        help_text='Solo Restauración: hectáreas trabajadas que midió la Delegación (RO RHF 10.1 n y u).')
 
 
 class CierreSerializer(serializers.ModelSerializer):

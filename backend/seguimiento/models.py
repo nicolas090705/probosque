@@ -79,19 +79,23 @@ class Reporte(models.Model):
                                            f'Puedes enviar: {", ".join(self.Tipo(t).label.lower() for t in tipos)}.'})
 
         if self.tipo == self.Tipo.PERIODICO:
-            # Los periodos van del mes de la firma al mes de la fecha límite, y no se reporta un mes que no ha llegado
-            desde = mes_de(formalizacion.firmado_el)
-            hasta = min(mes_de(timezone.localdate()), mes_de(formalizacion.fecha_limite_obligaciones))
+            # Un reporte por cada mes de cumplimiento que se le asignó; se pueden entregar en cualquier momento
+            periodos = periodos_del_contrato(formalizacion)
             if not _es_mes(self.periodo):
                 errores['periodo'] = 'Elige el mes que reportas.'
-            elif not desde <= self.periodo <= hasta:
-                errores['periodo'] = f'El periodo debe estar entre {desde} y {hasta}: desde la firma del contrato y sin pasar de este mes ni de la fecha límite.'
+            elif self.periodo not in periodos:
+                errores['periodo'] = (f'El periodo debe ser uno de los {len(periodos)} meses de cumplimiento de tu '
+                                      f'contrato: de {periodos[0]} a {periodos[-1]}.')
             elif otros.filter(periodo=self.periodo).exists():
                 errores['periodo'] = f'Ya enviaste el reporte de {self.periodo}.'
         else:
             self.periodo = ''
             if otros.exists():
                 raise ValidationError(f'Ya enviaste tu {self.get_tipo_display().lower()}.')
+            if self.tipo == self.Tipo.FINAL:
+                faltan = pendientes_antes_del_final(self.solicitud, formalizacion, tipos)
+                if faltan:
+                    raise ValidationError('Antes del informe final envía ' + '; '.join(faltan) + '.')
 
         if not (self.actividades or '').strip():
             errores['actividades'] = 'Describe las actividades que realizaste.'
@@ -99,6 +103,44 @@ class Reporte(models.Model):
             errores['archivo'] = 'El reporte debe ser un PDF con el formato establecido.'
         if errores:
             raise ValidationError(errores)
+
+
+def meses_de_cumplimiento(firmado_el, fecha_limite):
+    """Cuántos meses dura el cumplimiento que se le asignó (de la firma a la fecha límite de las obligaciones).
+    Un mes empezado cuenta completo: 15/ene → 15/jun = 5 meses; 15/ene → 20/jun = 6. Mínimo 1."""
+    meses = (fecha_limite.year - firmado_el.year) * 12 + fecha_limite.month - firmado_el.month
+    if fecha_limite.day > firmado_el.day:
+        meses += 1
+    return max(1, meses)
+
+
+def periodos_del_contrato(formalizacion):
+    """Los meses que se reportan ('AAAA-MM'): uno por cada mes de cumplimiento, empezando en el mes de la firma.
+    No depende de la fecha de hoy: si dura 5 meses son 5 reportes, y se pueden entregar cuando la persona quiera."""
+    total = meses_de_cumplimiento(formalizacion.firmado_el, formalizacion.fecha_limite_obligaciones)
+    anio, mes = formalizacion.firmado_el.year, formalizacion.firmado_el.month
+    meses = []
+    for _ in range(total):
+        meses.append(f'{anio:04d}-{mes:02d}')
+        anio, mes = (anio + 1, 1) if mes == 12 else (anio, mes + 1)
+    return meses
+
+
+def pendientes_antes_del_final(solicitud, formalizacion, tipos):
+    """Lo que falta entregar antes del informe final (textos): un reporte mensual por cada mes de cumplimiento
+    (5 meses = 5 reportes) o, en MFS, el entregable del concepto aprobado."""
+    enviados = Reporte.objects.filter(solicitud=solicitud)
+    faltan = []
+    if Reporte.Tipo.PERIODICO in tipos:
+        hechos = set(enviados.filter(tipo=Reporte.Tipo.PERIODICO).values_list('periodo', flat=True))
+        periodos = periodos_del_contrato(formalizacion)
+        meses = [m for m in periodos if m not in hechos]
+        if meses:
+            faltan.append(f'tus {len(periodos)} reportes mensuales (llevas {len(periodos) - len(meses)}; '
+                          f'faltan: {", ".join(meses)})')
+    if Reporte.Tipo.ENTREGABLE in tipos and not enviados.filter(tipo=Reporte.Tipo.ENTREGABLE).exists():
+        faltan.append('el entregable de tu concepto aprobado')
+    return faltan
 
 
 def tipos_de_reporte(solicitud):
@@ -181,6 +223,10 @@ class Inspeccion(models.Model):
             raise ValidationError('Ya se verificó el cumplimiento final de este apoyo; no se registran más evaluaciones.')
 
         errores = {}
+        if self.modalidad == self.Modalidad.CAMPO and self.solicitud.convocatoria.programa.clave == PROGRAMA_MFS:
+            # Decisión del equipo: Manejo Forestal Sustentable no tiene visitas de campo; se revisa en gabinete
+            # (reportes y entregables)
+            errores['modalidad'] = 'En Manejo Forestal Sustentable no hay visitas de campo: registra la evaluación de gabinete.'
         if self.fecha:
             if self.fecha > timezone.localdate():
                 errores['fecha'] = 'La fecha de la evaluación no puede ser posterior a hoy.'
@@ -260,6 +306,8 @@ class ValePlanta(models.Model):
         errores = {}
         if not self.cantidad:
             errores['cantidad'] = 'Escribe cuántas plantas ampara el vale.'
+        elif solicitud.convocatoria.programa.clave == 'restauracion':
+            errores.update(self.revisar_planta_rhf())
         if self.carta_compromiso and not es_pdf(self.carta_compromiso):
             errores['carta_compromiso'] = 'La carta compromiso debe ser un PDF.'
         if self.entregado_el:
@@ -273,6 +321,31 @@ class ValePlanta(models.Model):
                 errores['carta_compromiso'] = 'El contrato aún no se formaliza: adjunta la carta compromiso para entregar la planta.'
         if errores:
             raise ValidationError(errores)
+
+    def revisar_planta_rhf(self):
+        """Restauración: RO 7.1 (la Restauración Integral modalidad uno no recibe planta) y RO 10.1 s) (plantas por
+        hectárea según cobertura y clima medidos en el Diagnóstico Técnico). Regresa {campo: error} o {}."""
+        from registro.apoyos import lleva_planta  # import aquí para no cruzar módulos al cargar
+        solicitud = self.solicitud
+        try:
+            hectareas = solicitud.hectareas_rhf()
+        except ValueError:
+            hectareas = {}  # solicitud anterior a la regla de la modalidad: no se puede saber, no se bloquea
+        if hectareas and not lleva_planta(hectareas):
+            return {'cantidad': 'La Restauración Forestal Integral modalidad uno no recibe planta (RO RHF 7.1).'}
+        diagnostico = getattr(solicitud, 'diagnostico', None)
+        plantas = diagnostico.plantas() if diagnostico else None
+        if plantas is None:
+            return {}
+        otras = sum(v.cantidad for v in solicitud.vales_planta.exclude(pk=self.pk) if v.estado == 'ENTREGADO')
+        if otras + self.cantidad > plantas['maximo']:
+            disponibles = max(0, plantas['maximo'] - otras)
+            return {'cantidad': (
+                f'Con {float(plantas["hectareas"]):g} ha y la cobertura medida en campo el máximo es de {plantas["maximo"]:,} '
+                f'plantas ({plantas["por_ha"][1]} por ha, RO 10.1 s). Ya se entregaron {otras:,}: '
+                f'este vale puede amparar hasta {disponibles:,}.'
+            )}
+        return {}
 
     def save(self, *args, **kwargs):
         if not self.numero:

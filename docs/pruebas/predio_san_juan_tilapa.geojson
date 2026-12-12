@@ -1,0 +1,50 @@
+{
+  "type": "FeatureCollection",
+  "name": "predio_san_juan_tilapa",
+  "descripcion": "PREDIO FICTICIO PARA PRUEBAS. Unas 7 ha en el sur del municipio de Toluca (San Juan Tilapa), Delegación Regional Forestal Toluca. Coordenadas longitud, latitud (WGS84 / SRID 4326). No se encima con los otros predios de prueba ni con zonas_ficticias.geojson.",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "nombre": "Predio Los Encinos (prueba)",
+        "municipio": "Toluca",
+        "delegacion": "Toluca"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -99.66927,
+              19.2155
+            ],
+            [
+              -99.66739,
+              19.21577
+            ],
+            [
+              -99.66626,
+              19.21483
+            ],
+            [
+              -99.66646,
+              19.21356
+            ],
+            [
+              -99.66793,
+              19.21322
+            ],
+            [
+              -99.6694,
+              19.21403
+            ],
+            [
+              -99.66927,
+              19.2155
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

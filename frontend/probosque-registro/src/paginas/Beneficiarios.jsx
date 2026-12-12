@@ -1,10 +1,12 @@
 import { useState } from "react";
+import DocumentosExpediente from "../componentes/DocumentosExpediente";
 import { nombrePrograma } from "../datos/catalogos";
 import { useAlmacen } from "../estado/Almacen";
 import { beneficiariosDe } from "../utilidades/contratos";
 import { fechaLarga, pesos } from "../utilidades/reglas";
 import "./Listados.css"; // misma tabla que los listados del Comité
 import "./Resultados.css"; // mismos filtros que Resultados
+import "./Contratos.css"; // panel .co-editor
 
 // HU-2.5-01 · Padrón de personas beneficiarias (Comité de Admisión y Dirección General).
 // Lista las solicitudes en estado BENEFICIARIO: las que el Comité aprobó en el listado definitivo.
@@ -13,6 +15,7 @@ export default function Beneficiarios() {
   const { solicitudes, convocatorias, cargando } = useAlmacen();
   const [programa, setPrograma] = useState("");
   const [texto, setTexto] = useState("");
+  const [abierta, setAbierta] = useState(null); // id de la persona cuyo expediente se está viendo
 
   const todas = beneficiariosDe(convocatorias, solicitudes);
   const buscado = texto.trim().toLowerCase();
@@ -21,6 +24,7 @@ export default function Beneficiarios() {
       (!programa || f.programa === programa) &&
       (!buscado || [f.folio, f.folioProyecto, f.nombre].some((v) => v?.toLowerCase().includes(buscado)))
   );
+  const filaAbierta = todas.find((f) => f.id === abierta);
   const montoTotal = filas.reduce((suma, f) => suma + (Number(f.monto) || 0), 0);
   const conContrato = filas.filter((f) => f.envio).length;
   const programas = [...new Set(todas.map((f) => f.programa))];
@@ -73,6 +77,19 @@ export default function Beneficiarios() {
             : "Ninguna persona beneficiaria coincide con los filtros."}
         </p>
       ) : (
+        <>
+        {filaAbierta && (
+          <section className="app-panel co-editor" aria-labelledby="be-expediente">
+            <header className="co-encabezado">
+              <div>
+                <h2 id="be-expediente">Expediente de la persona beneficiaria</h2>
+                <p className="co-folio">{filaAbierta.folioProyecto} · {filaAbierta.nombre} · {nombrePrograma(filaAbierta.programa)}</p>
+              </div>
+              <button type="button" className="app-boton" onClick={() => setAbierta(null)}>Cerrar expediente</button>
+            </header>
+            <DocumentosExpediente solicitud={filaAbierta.solicitud} />
+          </section>
+        )}
         <div className="li-tabla-caja">
           <table className="li-tabla">
             <thead>
@@ -84,6 +101,7 @@ export default function Beneficiarios() {
                 <th scope="col">Aprobado el</th>
                 <th scope="col" className="li-numero">Monto aprobado</th>
                 <th scope="col">Contrato de adhesión</th>
+                <th scope="col">Expediente</th>
               </tr>
             </thead>
             <tbody>
@@ -108,11 +126,25 @@ export default function Beneficiarios() {
                       <span className="app-etiqueta app-etiqueta--cerrada">Sin enviar</span>
                     )}
                   </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="app-boton"
+                      aria-pressed={abierta === f.id}
+                      onClick={() => {
+                        setAbierta(f.id);
+                        window.scrollTo({ top: 0, behavior: "smooth" }); // el panel se abre arriba de la tabla
+                      }}
+                    >
+                      Ver documentos
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        </>
       )}
     </div>
   );
