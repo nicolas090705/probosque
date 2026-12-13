@@ -363,7 +363,9 @@ export default function Listados() {
                         {aprobado || f.montoCalculado ? (
                           <>
                             {Number(f.monto) > 0 ? pesos(Number(f.monto)) : "Solo planta"}
-                            {f.montoCalculado && <small className="li-concuerda">Concuerda con las RO y el dictamen</small>}
+                            {f.montoCalculado && convocatoria?.programa !== "guardabosques" && (
+                              <small className="li-concuerda">Concuerda con las RO y el dictamen</small>
+                            )}
                           </>
                         ) : (
                           <input
@@ -463,7 +465,8 @@ export default function Listados() {
           <p className="li-nota">
             Los predios de dependencias públicas van al final: si no alcanza el presupuesto quedan en lista de espera
             (RO 8.1.2 m de Restauración y 8.1.1.1 de Manejo Forestal). El monto lo fijan las Reglas de Operación cuando
-            el programa tiene cálculo (Plantaciones, Manejo Forestal y Restauración): el Comité no puede aprobar otro.
+            el programa tiene monto fijo o cálculo (Plantaciones, Manejo Forestal, Restauración y Guardabosques): el
+            Comité no puede aprobar otro.
           </p>
         </>
       )}

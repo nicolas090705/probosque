@@ -13,8 +13,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from .apoyos import (
-    PROGRAMA_MFS, PROGRAMA_RHF, calcular_apoyo_mfs, calcular_apoyo_rhf, hectareas_rhf_del_formulario,
-    validar_formulario_rhf,
+    PROGRAMA_MFS, PROGRAMA_PEG, PROGRAMA_RHF, calcular_apoyo_mfs, calcular_apoyo_peg, calcular_apoyo_rhf,
+    hectareas_rhf_del_formulario, validar_formulario_rhf,
 )
 from .geo import leer_poligono, leer_poligono_subido
 from .plazos import sumar_dias_habiles
@@ -248,13 +248,15 @@ class Solicitud(models.Model):
     @property
     def apoyo(self):
         """Monto calculado con las RO: {'conceptos', 'total', 'primera', 'segunda'}.
-        None si el programa aún no tiene cálculo en el backend (por ahora MFS y RHF)."""
+        None si el programa aún no tiene cálculo en el backend (por ahora MFS, RHF y PEG)."""
         clave = self.convocatoria.programa.clave
         try:
             if clave == PROGRAMA_MFS:
                 return calcular_apoyo_mfs(self.datos_programa or {})
             if clave == PROGRAMA_RHF:
                 return calcular_apoyo_rhf(self.hectareas_rhf())
+            if clave == PROGRAMA_PEG:
+                return calcular_apoyo_peg(self.datos_programa or {})
         except ValueError:
             return None  # solicitudes registradas antes de esta regla
         return None
