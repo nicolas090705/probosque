@@ -17,7 +17,7 @@ from aprobacion.models import CuentaBancaria, superficie_solicitada
 from registro.apoyos import PROGRAMA_MFS, PROGRAMA_RHF
 from registro.models import Solicitud
 from registro.validadores import clabe_valida
-from seguimiento.models import Inspeccion, Reporte, es_pdf, formalizacion_de
+from seguimiento.models import Inspeccion, Reporte, es_pdf, formalizacion_de, periodos_del_contrato
 
 FORMATOS_SOPORTE = ('.pdf', '.jpg', '.jpeg', '.png')
 PROGRAMA_PEG = 'guardabosques'
@@ -149,9 +149,8 @@ class Ministracion(models.Model):
         if impedimento:
             motivos.append(impedimento)
         clave = solicitud.convocatoria.programa.clave
-        if clave == PROGRAMA_PEG and not solicitud.reportes.filter(tipo=Reporte.Tipo.PERIODICO).exists():
-            # RO PEG 7.2.1: el apoyo se entrega "previa entrega de reportes mensuales"
-            motivos.append('La persona Guardabosque todavía no entrega reportes mensuales (RO PEG 7.2.1).')
+        if clave == PROGRAMA_PEG:
+            motivos += motivos_guardabosques(self)
         if self.es_ultima and self.numero > 1 and clave == PROGRAMA_RHF:
             motivos += motivos_segunda_rhf(self)
         elif (self.es_ultima and self.numero > 1 and clave not in (PROGRAMA_PEG, PROGRAMA_MFS)
@@ -193,6 +192,46 @@ class Ministracion(models.Model):
             errores['comprobante'] = 'El comprobante debe ser un PDF.'
         if errores:
             raise ValidationError(errores)
+
+
+def motivos_guardabosques(ministracion):
+    """RO PEG 7.2.1 y 8.1.8 l: cada ministración requiere la entrega previa de los reportes mensuales del bloque
+    correspondiente y su evaluación favorable del Área Técnica; la última requiere además el informe final evaluado."""
+    solicitud = ministracion.solicitud
+    motivos = []
+    formalizacion = formalizacion_de(solicitud)
+    total_periodos = len(periodos_del_contrato(formalizacion)) if formalizacion else ministracion.de_total
+    requeridos = min(
+        total_periodos,
+        (ministracion.numero * total_periodos + ministracion.de_total - 1) // ministracion.de_total,
+    )
+    enviados = solicitud.reportes.filter(tipo=Reporte.Tipo.PERIODICO).count()
+    if enviados == 0:
+        motivos.append('La persona Guardabosque todavía no entrega reportes mensuales (RO PEG 7.2.1).')
+    elif enviados < requeridos:
+        motivos.append(
+            f'Para la ministración {ministracion.numero} de {ministracion.de_total} se requieren '
+            f'{requeridos} reportes mensuales (lleva {enviados}, RO PEG 7.2.1).'
+        )
+
+    evaluaciones = solicitud.inspecciones.filter(resultado=Inspeccion.Resultado.CUMPLE).count()
+    if ministracion.es_ultima:
+        if not solicitud.inspecciones.filter(
+            obligacion=Inspeccion.Obligacion.FINAL,
+            resultado=Inspeccion.Resultado.CUMPLE,
+        ).exists():
+            motivos.append('La última ministración necesita la evaluación final que cumple del Área Técnica (HU-3.2-01, FO-PB-509-A).')
+        elif evaluaciones < ministracion.numero:
+            motivos.append(
+                f'Faltan evaluaciones favorables del Área Técnica para la ministración {ministracion.numero} '
+                f'(lleva {evaluaciones} de {ministracion.numero}).'
+            )
+    elif evaluaciones < ministracion.numero:
+        motivos.append(
+            f'Falta la evaluación favorable del Área Técnica para la ministración {ministracion.numero} '
+            f'(lleva {evaluaciones} de {ministracion.numero}).'
+        )
+    return motivos
 
 
 def motivos_segunda_rhf(ministracion):
