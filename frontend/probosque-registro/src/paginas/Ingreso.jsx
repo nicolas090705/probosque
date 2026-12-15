@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { CLAVE_DEMO, CUENTAS_DEMO, INICIO_DE_ROL, NOMBRE_ROL } from "../datos/usuarios";
 import { useSesion } from "../estado/Sesion";
 import "./Ingreso.css";
@@ -8,12 +8,16 @@ import "./Ingreso.css";
 export default function Ingreso() {
   const { usuario, ingresar } = useSesion();
   const navegar = useNavigate();
+  const [parametros] = useSearchParams();
   const [correo, setCorreo] = useState("");
   const [clave, setClave] = useState("");
   const [error, setError] = useState("");
   const [enviando, setEnviando] = useState(false);
 
-  const destino = (u) => INICIO_DE_ROL[u.rol];
+  const volver = parametros.get("volver");
+  const rutaSegura =
+    volver && volver.startsWith("/") && !volver.startsWith("//") && volver !== "/ingresar" ? volver : null;
+  const destino = (u) => rutaSegura ?? INICIO_DE_ROL[u.rol];
 
   // Con sesión abierta no tiene sentido ver el formulario
   if (usuario) return <Navigate to={destino(usuario)} replace />;

@@ -3,14 +3,15 @@ import { pedir } from "../api/cliente";
 import { CLAVE_DEMO, CUENTAS_DEMO, ROLES } from "../datos/usuarios";
 
 // Sesión del usuario: quién entró y con qué rol.
-// Es el ÚNICO archivo que sabe cómo se valida un usuario. Hoy lo hace en el navegador
-// (el backend no tiene autenticación); cuando exista /api/login/ se cambia ingresar()
-// por una llamada a la API y el resto de la app no se entera.
+// Se guarda en sessionStorage para que cada pestaña mantenga su propia sesión
+// sin cerrar ni sobreescribir las sesiones abiertas en otras pestañas.
 
 const LLAVE_SESION = "probosque.sesion";
+const LLAVE_TOKEN = "probosque.token";
+
 const leer = (llave, porOmision) => {
   try {
-    return JSON.parse(localStorage.getItem(llave)) ?? porOmision;
+    return JSON.parse(sessionStorage.getItem(llave)) ?? porOmision;
   } catch {
     return porOmision;
   }
@@ -30,7 +31,7 @@ export function ProveedorSesion({ children }) {
     return guardada;
   });
 
-  const abrir = (cuenta) => {
+  const abrir = (cuenta, token = null) => {
     // En la sesión solo va lo que las pantallas necesitan, nunca la contraseña
     // folio: solo las cuentas de beneficiario lo traen (la solicitud ligada a su cuenta)
     const sesion = {
@@ -40,7 +41,12 @@ export function ProveedorSesion({ children }) {
       delegacion: cuenta.delegacion,
       folio: cuenta.folio,
     };
-    localStorage.setItem(LLAVE_SESION, JSON.stringify(sesion));
+    sessionStorage.setItem(LLAVE_SESION, JSON.stringify(sesion));
+    if (token) {
+      sessionStorage.setItem(LLAVE_TOKEN, token);
+    } else {
+      sessionStorage.removeItem(LLAVE_TOKEN);
+    }
     setUsuario(sesion);
     return sesion;
   };
@@ -51,8 +57,7 @@ export function ProveedorSesion({ children }) {
         metodo: "POST",
         datos: { folio: folio.trim().toUpperCase(), correo: correo.trim(), clave },
       });
-      localStorage.setItem("probosque.token", respuesta.token);
-      return abrir(respuesta.usuario);
+      return abrir(respuesta.usuario, respuesta.token);
     },
 
     async ingresarBeneficiario(correo, clave) {
@@ -60,8 +65,7 @@ export function ProveedorSesion({ children }) {
         metodo: "POST",
         datos: { correo: correo.trim(), clave },
       });
-      localStorage.setItem("probosque.token", respuesta.token);
-      return abrir(respuesta.usuario);
+      return abrir(respuesta.usuario, respuesta.token);
     },
 
     // Devuelve el usuario o lanza un Error con el mensaje para la pantalla
@@ -75,8 +79,8 @@ export function ProveedorSesion({ children }) {
     },
 
     salir() {
-      localStorage.removeItem(LLAVE_SESION);
-      localStorage.removeItem("probosque.token");
+      sessionStorage.removeItem(LLAVE_SESION);
+      sessionStorage.removeItem(LLAVE_TOKEN);
       setUsuario(null);
     },
   };
