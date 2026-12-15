@@ -5,7 +5,7 @@ import { useAlmacen } from "../estado/Almacen";
 import { beneficiariosDe } from "../utilidades/contratos";
 import { PROGRAMA_PS, resultadoVerificacion, segundaMinistracion } from "../utilidades/plantaciones";
 import { fechaLarga, hoyISO, pesos } from "../utilidades/reglas";
-import { mesLargo, validarInspeccion } from "../utilidades/seguimiento";
+import { mesLargo, opcionesDeEvaluacion, validarInspeccion } from "../utilidades/seguimiento";
 import "./Listados.css"; // misma tabla y resumen que los listados del Comité
 import "./Contratos.css";
 import "./Formalizacion.css";
@@ -148,7 +148,10 @@ export default function Seguimiento() {
   );
 }
 
-const VACIO = { modalidad: "", obligacion: "", fecha: "", resultado: "", observaciones: "", porcentajeEjecutado: "", plantaDistribuida: "" };
+const VACIO = {
+  obligacion: "", reporte: "", modalidad: "", fecha: "", resultado: "", observaciones: "",
+  porcentajeEjecutado: "", plantaDistribuida: "",
+};
 
 // Bitácora de una persona beneficiaria: reportes con soportes, evaluaciones registradas y el formulario
 function Bitacora({ fila, onCerrar, onRegistrada }) {
@@ -174,16 +177,25 @@ function Bitacora({ fila, onCerrar, onRegistrada }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fila.id]);
 
+  // No se elige si es mensual o final: primero se evalúan los meses enviados y, cuando ya no queda ninguno, la final
+  const opciones = bitacora && opcionesDeEvaluacion(bitacora);
+  const corresponde = !opciones ? "" : opciones.pendientes.length ? "INTERMEDIA" : opciones.finalLista ? "FINAL" : "";
+  useEffect(() => {
+    setDatos((antes) => ({ ...antes, obligacion: corresponde, reporte: "" }));
+  }, [corresponde, bitacora]);
+
   if (bitacora === null) return <p className="app-aviso" role="status">Cargando bitácora...</p>;
 
-  const tieneInformeFinal = bitacora.reportes.some((r) => r.tipo === "FINAL");
+  // Qué meses (o entregable) faltan por evaluar y si ya se puede la evaluación final
+  const { pendientes, finalLista, motivoFinal } = opciones;
+  const esMfs = fila.programa === "manejo-forestal"; // MFS no reporta por mes: se evalúa su entregable
   const finalCumplido = bitacora.inspecciones.some((i) => i.obligacion === "FINAL" && i.resultado === "CUMPLE");
 
   const registrar = async (e) => {
     e.preventDefault();
     const inspeccion = { ...datos, formato: formato[0] };
     const nuevos = validarInspeccion(inspeccion, {
-      firmadoEl: fila.formalizacion.firmadoEl, hoy, tieneInformeFinal, programa: fila.programa,
+      firmadoEl: fila.formalizacion.firmadoEl, hoy, finalLista, motivoFinal, programa: fila.programa,
     });
     setErrores(nuevos);
     if (Object.keys(nuevos).length) return;
@@ -259,7 +271,7 @@ function Bitacora({ fila, onCerrar, onRegistrada }) {
             {bitacora.inspecciones.map((i) => (
               <li key={i.id}>
                 <div>
-                  <strong>{i.modalidadTexto} · {i.obligacionTexto.toLowerCase()}</strong>
+                  <strong>{i.reporteTexto || i.obligacionTexto} · {i.modalidadTexto.toLowerCase()}</strong>
                   <small>{fechaLarga(i.fecha)} · {i.resultado === "CUMPLE" ? "Cumple" : "No cumple"}</small>
                   {i.porcentajeEjecutado !== null && (
                     <small>
@@ -287,23 +299,41 @@ function Bitacora({ fila, onCerrar, onRegistrada }) {
           <h3 className="app-subtitulo">Registrar evaluación</h3>
           <div className="fo-campos">
             <div className="app-campo">
-              <label htmlFor="se-modalidad">Tipo de evaluación</label>
+              <label htmlFor="se-obligacion">Tipo de evaluación</label>
+              <input
+                id="se-obligacion"
+                readOnly
+                value={corresponde === "FINAL" ? "Evaluación final"
+                  : corresponde ? (esMfs ? "Evaluación del entregable" : "Evaluación mensual") : "Todavía no hay nada por evaluar"}
+              />
+              {!finalLista && <small className="se-ayuda">Evaluación final: {motivoFinal}</small>}
+              {mensaje("obligacion")}
+            </div>
+            <div className="app-campo">
+              <label htmlFor="se-reporte">Obligaciones evaluadas</label>
+              {datos.obligacion === "FINAL" ? (
+                <select id="se-reporte" disabled value="final">
+                  <option value="final">Informe final de actividades</option>
+                </select>
+              ) : (
+                <select {...campo("reporte")} disabled={!datos.obligacion}>
+                  <option value="">{pendientes.length ? "Elige el mes..." : "Sin reportes por evaluar"}</option>
+                  {pendientes.map((p) => (
+                    <option key={p.id} value={p.id}>{p.texto}</option>
+                  ))}
+                </select>
+              )}
+              {mensaje("reporte")}
+            </div>
+            <div className="app-campo">
+              <label htmlFor="se-modalidad">Modalidad</label>
               <select {...campo("modalidad")}>
                 <option value="">Elige...</option>
                 {/* Manejo Forestal Sustentable no tiene visitas de campo (decisión del equipo) */}
-                {fila.programa !== "manejo-forestal" && <option value="CAMPO">De campo (visita al predio)</option>}
+                {!esMfs && <option value="CAMPO">De campo (visita al predio)</option>}
                 {!esVerificacionPs && <option value="GABINETE">De gabinete (revisión de reportes)</option>}
               </select>
               {mensaje("modalidad")}
-            </div>
-            <div className="app-campo">
-              <label htmlFor="se-obligacion">Obligaciones evaluadas</label>
-              <select {...campo("obligacion")}>
-                <option value="">Elige...</option>
-                <option value="INTERMEDIA">Intermedias</option>
-                <option value="FINAL">Finales</option>
-              </select>
-              {mensaje("obligacion")}
             </div>
             <div className="app-campo">
               <label htmlFor="se-fecha">Fecha de la evaluación</label>

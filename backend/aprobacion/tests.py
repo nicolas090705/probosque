@@ -15,6 +15,7 @@ from rest_framework.test import APITestCase
 from registro.models import Convocatoria, Documento, Programa, Solicitud
 from registro.plazos import sumar_dias_habiles
 
+from .comite import sesion_de_prueba
 from .models import Contrato, CuentaBancaria, Formalizacion, Listado
 
 
@@ -101,6 +102,7 @@ class FlujoAprobacionTests(APITestCase):
             'convocatoria': self.convocatoria.id, 'techo': techo, 'comprometido': monto,
             'disponible': str(Decimal(techo) - Decimal(monto)), 'filas': [fila],
             'aprobadas': [{'solicitud': self.solicitud.id, 'folio_proyecto': folio, 'monto': monto}],
+            'sesion': sesion_de_prueba(self.convocatoria.programa.clave),
         }, format='json')
 
     def llevar_a_beneficiario(self):
@@ -124,6 +126,7 @@ class FlujoAprobacionTests(APITestCase):
             'convocatoria': otra.id, 'techo': '100000.00', 'comprometido': '25550.00', 'disponible': '74450.00',
             'filas': [{'id': segunda.id, 'resultado': 'APROBADA', 'monto': '25550.00', 'folioProyecto': 'PEG-2026-P001'}],
             'aprobadas': [{'solicitud': segunda.id, 'folio_proyecto': 'PEG-2026-P001', 'monto': '25550.00'}],
+            'sesion': sesion_de_prueba(otra.programa.clave),
         }, format='json')
         self.assertEqual(r.status_code, 200, r.data)
         ejercicio = otra.fecha_apertura.year
@@ -157,6 +160,7 @@ class FlujoAprobacionTests(APITestCase):
         r = self.client.post('/api/listados/aprobar/', {
             'convocatoria': self.convocatoria.id + 999, 'techo': '10', 'comprometido': '1', 'disponible': '9', 'filas': [],
             'aprobadas': [{'solicitud': self.solicitud.id, 'folio_proyecto': 'X', 'monto': '1'}],
+            'sesion': sesion_de_prueba(self.convocatoria.programa.clave),
         }, format='json')
         self.assertEqual(r.status_code, 400)
 
@@ -304,6 +308,18 @@ class FlujoAprobacionTests(APITestCase):
         # Queda en el historial, pero el estado no cambia
         self.assertEqual(r.data['estado'], 'BENEFICIARIO')
         self.assertEqual(r.data['historial'][-1]['evento'], 'CONTRATO_ENVIADO')
+
+    def test_el_correo_del_contrato_dice_los_compromisos(self):
+        import json
+        self.llevar_a_beneficiario()
+        mail.outbox.clear()
+        Contrato.objects.create(solicitud=self.solicitud, superficie=10, fundamento='RO', validado_el=timezone.localdate())
+        r = self.client.post(self.url('enviar-contrato'), {
+            'contrato': SimpleUploadedFile('C.pdf', b'%PDF-1.4', content_type='application/pdf'), 'numero': 'CA-1',
+            'folio_proyecto': 'PEG-2026-P001', 'modelo': json.dumps({'compromisos': ['Cuidar el predio.', 'Avisar el término.']}),
+        }, format='multipart')
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertIn('usted se compromete a:\n  1. Cuidar el predio.\n  2. Avisar el término.', mail.outbox[0].body)
 
     def test_no_se_envia_contrato_sin_validacion_de_juridica(self):
         self.llevar_a_beneficiario()

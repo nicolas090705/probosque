@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { nombrePrograma } from "../datos/catalogos";
 import { useAlmacen } from "../estado/Almacen";
-import { estadoConvocatoria, fechaLarga, hoyISO } from "../utilidades/reglas";
+import { convocatoriasParaInicio, estadoConvocatoria, fechaLarga, hoyISO } from "../utilidades/reglas";
 
 const ETIQUETA = { abierta: "Registro abierto", proxima: "Próxima", cerrada: "Cerrada" };
 
@@ -34,9 +34,9 @@ function CurvasDeNivel() {
 }
 
 export default function Convocatorias() {
-  const { convocatorias, solicitudes } = useAlmacen();
-  const ordenadas = [...convocatorias].sort((a, b) => b.id - a.id);
+  const { convocatorias, solicitudes, leerListado } = useAlmacen();
   const hoy = hoyISO();
+  const ordenadas = convocatoriasParaInicio(convocatorias, hoy, (c) => Boolean(leerListado(c.id).aprobadoEl));
 
   return (
     <>

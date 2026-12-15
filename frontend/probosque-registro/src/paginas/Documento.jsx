@@ -5,12 +5,13 @@ import { camposDeConvocatoria } from "../datos/camposFormulario";
 import { ROLES } from "../datos/usuarios";
 import { useAlmacen } from "../estado/Almacen";
 import { useSesion } from "../estado/Sesion";
-import { acuseDe, diagnosticoTecnicoDe, dictamenDe, dictamenTecnicoRhfDe } from "../utilidades/documentos";
+import { acuseDe, diagnosticoTecnicoDe, dictamenDe, dictamenTecnicoRhfDe, registroDatosDe } from "../utilidades/documentos";
 import { descargarPdf } from "../utilidades/pdf";
 import { diferenciaSuperficie } from "../utilidades/resultados";
 
 // Página de un documento con folio. Muestra la hoja en pantalla y la descarga como PDF.
 //   "acuse"            comprobante de recepción
+//   "solicitud"        copia de la solicitud llena, con todo lo que capturó la persona
 //   "dictamen"         dictamen jurídico (en Restauración, con la lista de requisitos legales)
 //   "diagnostico"      Diagnóstico Técnico de la visita de campo (Restauración, HU-2.2-01)
 //   "dictamen-tecnico" dictamen técnico de Restauración con sus listas (HU-2.3-01)
@@ -40,7 +41,7 @@ export default function Documento({ tipo: tipoFijo }) {
   const solicitudId = solicitud && !ajena ? solicitud.id : null;
 
   useEffect(() => {
-    if (tipo === "acuse" || !solicitudId) return;
+    if (tipo === "acuse" || tipo === "solicitud" || !solicitudId) return;
     let vigente = true; // evita guardar una respuesta vieja si se cambió de folio
     setDictamen(undefined);
     cargarDatos(almacen, tipo, solicitudId)
@@ -69,6 +70,7 @@ export default function Documento({ tipo: tipoFijo }) {
 
   let documento = null;
   if (tipo === "acuse") documento = acuseDe({ solicitud, convocatoria, campos });
+  else if (tipo === "solicitud") documento = registroDatosDe({ solicitud, convocatoria, campos, firmadoEl: solicitud.registradaEl });
   else if (dictamen && tipo === "dictamen") documento = dictamenDe({ solicitud, convocatoria, campos, ...dictamen });
   else if (dictamen && tipo === "diagnostico") documento = diagnosticoTecnicoDe({ solicitud, convocatoria, ...dictamen });
   else if (dictamen && tipo === "dictamen-tecnico") documento = dictamenTecnicoRhfDe({ solicitud, convocatoria, ...dictamen });
@@ -107,6 +109,8 @@ export default function Documento({ tipo: tipoFijo }) {
         <Link className="app-enlace" to={regreso}>← Volver</Link>
         {documento && (
           <div className="doc-barra-acciones">
+            {tipo === "acuse" && <Link className="app-boton" to={`/copia-solicitud/${solicitud.folio}`}>Copia de mi solicitud</Link>}
+            {tipo === "solicitud" && <Link className="app-boton" to={`/acuse/${solicitud.folio}`}>Ver acuse</Link>}
             <button type="button" className="app-boton" onClick={() => window.print()}>Imprimir</button>
             <button type="button" className="app-boton app-boton--primario" disabled={descargando} onClick={descargar}>
               {descargando ? "Generando PDF..." : "Descargar PDF"}

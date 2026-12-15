@@ -6,16 +6,19 @@
 #
 # Se reconocen por su correo (datos-ps-N@datos-prueba.mx) y por el texto de su convocatoria.
 import logging
+from datetime import timedelta
 from decimal import Decimal
 
 from django.conf import settings
 from django.core.management.base import CommandError
 from django.db import transaction
 from django.db.models import ProtectedError
+from django.utils import timezone
 
+from aprobacion.comite import sesion_de_prueba
 from registro.models import Convocatoria, Solicitud
 
-from .escenario_plantaciones import DATOS, Command as EscenarioPlantaciones
+from .escenario_plantaciones import DATOS, PROGRAMA, Command as EscenarioPlantaciones
 
 PREFIJO = 'datos-ps'
 TEXTO = 'Datos de demostración de Plantaciones (comando datos_ps)'
@@ -35,9 +38,17 @@ EXPEDIENTES = [
     ('POR_FIRMAR', DATOS, 100, 'Beneficiario: firmar en línea'),
     ('FORMALIZADA', DATOS, 100, 'Vivero: emitir el vale de planta'),
     ('CON_PLANTA', DATOS, 100, 'Comité: asignar las ministraciones'),
-    ('PRIMERA_PAGADA', DATOS, 100, 'Beneficiario: avisar que terminó'),
+    ('PRIMERA_PAGADA', DATOS, 100, 'Beneficiario: confirmar su pago y avisar que terminó'),
     ('TERMINADA', DATOS, 55, 'Jurídica: requerir el reintegro (55% ejecutado)'),
     ('TERMINADA', DATOS, 85, 'Concluido con ajuste (85% ejecutado)'),
+]
+# Sesiones del Comité ya celebradas: (nombre, tipo, hace cuántos días). Cada listado aprobado se reparte en orden entre
+# las cuatro; la solicitud DICTAMINADA queda para la siguiente sesión, que se registra en la pantalla de Listados.
+SESIONES = [
+    ('Primera Sesión Ordinaria', 'ORDINARIA', 21),
+    ('Primera Sesión Extraordinaria', 'EXTRAORDINARIA', 14),
+    ('Segunda Sesión Ordinaria', 'ORDINARIA', 7),
+    ('Segunda Sesión Extraordinaria', 'EXTRAORDINARIA', 1),
 ]
 # Hasta aquí varias solicitudes comparten convocatoria; un listado aprobado ya no admite más, así que el resto usa la suya
 SIN_LISTADO = ('REGISTRADA', 'EN_DICTAMEN', 'VISITADA', 'DICTAMINADA')
@@ -65,7 +76,7 @@ class Command(EscenarioPlantaciones):
             return
         settings.EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'  # no manda correos de verdad
         logging.getLogger('django.request').setLevel(logging.CRITICAL)
-        salida, self.compartida = self.stdout, None
+        salida, self.compartida, self.aprobado = self.stdout, None, 0  # aprobado: cuántos listados van
         resumen = []
         try:
             for meta, datos, ejecutado, sigue in EXPEDIENTES:
@@ -80,11 +91,18 @@ class Command(EscenarioPlantaciones):
                 finally:
                     self.stdout = salida
                 solicitud = propias.latest('id')
+                self.aprobado += meta not in SIN_LISTADO
                 resumen.append((solicitud.folio, solicitud.correo, meta, sigue))
                 self.stdout.write(f'  ✓ {solicitud.folio}  {meta:<15} {sigue}  ({solicitud.correo})')
         finally:
             self.cerrar_convocatorias()
         self.stdout.write(self.style.SUCCESS(f'{len(resumen)} expedientes de Plantaciones listos.'))
+
+    def sesion(self):
+        aprobados = [e for e in EXPEDIENTES if e[0] not in SIN_LISTADO]
+        nombre, tipo, dias = SESIONES[self.aprobado * len(SESIONES) // len(aprobados)]
+        fecha = timezone.localdate() - timedelta(days=dias)
+        return sesion_de_prueba(PROGRAMA, fecha, f'{nombre} {fecha.year}', tipo)
 
     def etapa(self, clave):
         if clave == self.meta:

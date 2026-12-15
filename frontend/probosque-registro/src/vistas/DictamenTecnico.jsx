@@ -270,7 +270,7 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
                       <div className="dt-dato"><dt>Desviaciones anotadas en campo</dt><dd>{evaluacion.diagnostico.desviaciones}</dd></div>
                     )}
                     <div className="dt-dato">
-                      <dt>Resultado de campo</dt>
+                      <dt>Dictamen técnico de la visita de campo</dt>
                       <dd className={evaluacion.diagnostico.resultado === "FACTIBLE" ? "" : "dt-alerta"}>
                         {evaluacion.diagnostico.resultado === "FACTIBLE" ? "Factible" : "No factible"}
                       </dd>

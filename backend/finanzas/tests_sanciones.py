@@ -26,7 +26,8 @@ class SancionesTests(BaseFinanzas):
     def test_la_suspension_detiene_los_pagos_hasta_levantarla(self):
         self.asignar('PEG-4')
         primera = Ministracion.objects.get(solicitud=self.solicitud, numero=1)
-        self.reporte_mensual()
+        self.reportes_bloque_peg(1, 4)
+        self.evaluar_peg()  # cada pago de Guardabosques pide también su evaluación
         self.assertIn('hasta', str(self.sancionar('SUSPENSION').data))  # sin plazo para subsanar
         r = self.sancionar('SUSPENSION', hasta=(self.hoy.replace(year=self.hoy.year + 1)).isoformat())
         self.assertEqual(r.status_code, 201, r.data)

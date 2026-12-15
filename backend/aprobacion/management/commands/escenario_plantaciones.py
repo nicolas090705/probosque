@@ -22,6 +22,7 @@ from django.core.management.base import CommandError
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from aprobacion.comite import sesion_de_prueba
 from registro.geo import leer_poligono_subido
 from registro.management.commands.datos_prueba import SOLICITUDES, clabe_de_prueba
 from registro.models import Convocatoria, Programa, Solicitud
@@ -52,6 +53,9 @@ class Command(EscenarioRestauracion):
             programa=Programa.objects.get(clave=PROGRAMA), texto=self.texto_convocatoria,
             fecha_apertura=hoy - timedelta(days=30), fecha_clausura=hoy + timedelta(days=60),
         )
+
+    def sesion(self):
+        return sesion_de_prueba(PROGRAMA)
 
     def add_arguments(self, parser):
         parser.add_argument('--ejecutado', type=Decimal, default=Decimal(85),
@@ -169,7 +173,10 @@ class Command(EscenarioRestauracion):
         def listado(cantidad):
             return api.post('/api/listados/aprobar/', {
                 'convocatoria': convocatoria.id, 'techo': str(cantidad), 'comprometido': str(cantidad), 'disponible': '0',
-                'filas': [], 'aprobadas': [{'solicitud': sid, 'monto': str(cantidad)}],
+                'filas': [{'id': sid, 'folio': solicitud.folio, 'monto': float(cantidad), 'resultado': 'APROBADA', 'restante': 0,
+                           'nombre': f'{solicitud.nombres} {solicitud.primer_apellido}'}],
+                'aprobadas': [{'solicitud': sid, 'monto': str(cantidad)}],
+                'sesion': self.sesion(),  # RO PS 9.4.2: el listado se aprueba en sesión del Comité
             }, format='json')
         self.regla(f'el Comité no aprueba un monto distinto (${monto + 5000:,.2f})', listado(monto + 5000))
         self.paso(f'Comité aprueba el listado (${monto:,.2f})', listado(monto))
@@ -229,9 +236,12 @@ class Command(EscenarioRestauracion):
             '/api/ministraciones/asignar/', {'solicitud': sid, 'esquema': esquemas[0]['clave']}, format='json'))
         self.pagar(api, sid, primera, hoy)
         self.etapa('PRIMERA_PAGADA')
+        self.confirmar(beneficiario, primera)
 
         # 11. Informe final (aviso de término) y verificación final en campo de la Delegación (HU-3.1-01 y HU-3.2-01)
-        self.soportes(api, segunda)
+        self.regla('la Delegación no emite el oficio de la segunda sin la verificación final', api.post(
+            f"/api/ministraciones/{segunda['id']}/soportes/",
+            {'tipo': 'OFICIO_DELEGACION', 'archivo': pdf('oficio.pdf')}, format='multipart'))
         self.regla('la segunda ministración no se turna sin la verificación final',
                    api.post(f"/api/ministraciones/{segunda['id']}/turnar/"))
         self.informe_final(beneficiario)
@@ -246,7 +256,8 @@ class Command(EscenarioRestauracion):
 
         # 12. Segunda ministración: el 30% o la parte proporcional; con menos del 70% procede el reintegro (RO PS 8.1.9 c)
         if cumple:
-            self.pagar(api, sid, segunda, hoy, con_soportes=False)
+            self.pagar(api, sid, segunda, hoy)
+            self.confirmar(beneficiario, segunda)
             cierre = 'se pagó la parte proporcional' if ejecutado < 100 else 'se pagó completo'
         else:
             self.regla('con menos del 70% no hay segunda ministración',
@@ -286,14 +297,17 @@ class Command(EscenarioRestauracion):
                 'cierre': cierre}
 
     def soportes(self, api, m):
-        for tipo in ('SOLICITUD_CHEQUE', 'RECIBO'):
+        for tipo in ('OFICIO_DELEGACION', 'SOLICITUD_CHEQUE'):  # RO PS 10.1 k y n
             self.paso(f"M{m['numero']}: soporte {tipo}", api.post(
                 f"/api/ministraciones/{m['id']}/soportes/", {'tipo': tipo, 'archivo': pdf(f'{tipo}.pdf')}, format='multipart'))
 
-    def pagar(self, api, sid, m, hoy, con_soportes=True):
+    def confirmar(self, beneficiario, m):
+        self.paso(f"M{m['numero']}: la persona beneficiaria confirma que recibió el pago", beneficiario.post(
+            f"/api/ministraciones/{m['id']}/confirmar/", {'recibida': True}, format='json'))
+
+    def pagar(self, api, sid, m, hoy):
         """Soportes → turno (Área responsable) → pago (Finanzas) → aviso (Ventanilla)."""
-        if con_soportes:
-            self.soportes(api, m)
+        self.soportes(api, m)
         self.paso(f"M{m['numero']}: el Área responsable la turna", api.post(f"/api/ministraciones/{m['id']}/turnar/"))
         actual = api.get(f'/api/ministraciones/?solicitud={sid}').data
         importe = next(x['monto'] for x in actual if x['id'] == m['id'])  # la 2ª viene ajustada a lo ejecutado

@@ -6,6 +6,7 @@ import ZonaArchivo from "../componentes/ZonaArchivo";
 import DatosBancarios from "../componentes/DatosBancarios";
 import PtrfiActualizado from "../componentes/PtrfiActualizado";
 import ReportesCumplimiento from "../componentes/ReportesCumplimiento";
+import MisPagos from "../componentes/MisPagos";
 import RequerimientoReintegro from "../componentes/RequerimientoReintegro";
 import { estaFormalizada } from "../utilidades/seguimiento";
 import { useAlmacen } from "../estado/Almacen";
@@ -149,6 +150,7 @@ export function DetalleSolicitud({ solicitud, onReenviar }) {
             : "Tu solicitud ya fue dictaminada."}
         </p>
         <Link className="app-boton" to={`/acuse/${solicitud.folio}`}>Ver acuse (PDF)</Link>
+        <Link className="app-boton" to={`/copia-solicitud/${solicitud.folio}`}>Copia de mi solicitud (PDF)</Link>
       </div>
 
       <ol className="ruta">
@@ -224,6 +226,7 @@ const PESTANAS = [
   { id: "contrato", texto: "Contrato de adhesión" }, // HU-2.8-01: lo firma con un botón
   { id: "bancarios", texto: "Datos bancarios" },
   { id: "reportes", texto: "Reportes de cumplimiento" },
+  { id: "pagos", texto: "Pagos" }, // HU-4.1-03: los pagos que le hizo Finanzas y sus documentos
 ];
 
 // Patrón de pestañas de WAI-ARIA: con las flechas se cambia de pestaña y solo la activa entra en el Tab
@@ -391,6 +394,16 @@ export default function Estatus() {
                 <Pendiente>Los reportes de {solicitud.folio} se envían con la cuenta de esa solicitud.</Pendiente>
               ) : (
                 <ReportesCumplimiento solicitudId={solicitud.id} />
+              ))}
+
+            {/* Pagos que le hizo la Dirección de Administración y Finanzas, con el comprobante y los documentos */}
+            {pestana === "pagos" &&
+              (!formalizada ? (
+                <Pendiente>Los pagos de tu apoyo empiezan cuando se formaliza tu contrato de adhesión.</Pendiente>
+              ) : !esSuCuenta ? (
+                <Pendiente>Los pagos de {solicitud.folio} se consultan con la cuenta de esa solicitud.</Pendiente>
+              ) : (
+                <MisPagos />
               ))}
           </div>
         </>

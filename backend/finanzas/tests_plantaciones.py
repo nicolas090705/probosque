@@ -140,12 +140,14 @@ class VerificacionYSegundaMinistracionTests(BaseFinanzas):
 
     def test_entre_70_y_99_se_paga_la_parte_proporcional(self):
         self.assertEqual(self.verificar(porcentaje_ejecutado='85', observaciones='La sequía detuvo la plantación.').status_code, 201)
+        # Queda ajustada desde que se registra la verificación: el oficio y la solicitud de cheque ya salen con ese monto
+        self.assertEqual(Ministracion.objects.get(pk=self.segunda).monto, Decimal('3000.00'))
+        self.solicitud.refresh_from_db()
+        self.assertIn('se ajustó de $6,000.00 a $3,000.00', self.solicitud.historial[-1]['nota'])
         r = self.preparar(self.segunda)
         self.assertEqual(r.status_code, 200, r.data)
         # Apoyo final: 85% de $20,000 = $17,000; ya se pagaron $14,000 → la segunda es de $3,000
         self.assertEqual(r.data['monto'], '3000.00')
-        self.solicitud.refresh_from_db()
-        self.assertIn('se ajustó de $6,000.00 a $3,000.00', self.solicitud.historial[-1]['nota'])
         self.assertEqual(self.pagar(self.segunda).status_code, 200)  # Finanzas paga el monto ajustado
 
     def test_con_70_exacto_no_hay_segunda_ministracion(self):
@@ -162,6 +164,42 @@ class VerificacionYSegundaMinistracionTests(BaseFinanzas):
         self.assertEqual(r.status_code, 400)
         self.assertIn('se ejecutó el 55% de la superficie', str(r.data))
         self.assertIn('reintegro', str(r.data))
+
+    def test_cada_documento_se_sube_una_sola_vez(self):
+        self.verificar()
+        self.assertEqual(self.subir(self.segunda, 'SOLICITUD_CHEQUE').status_code, 200)
+        self.assertIn('Se sube una sola vez', str(self.subir(self.segunda, 'SOLICITUD_CHEQUE').data))
+
+    def confirmar(self, ministracion, quien=None, **datos):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIClient
+        cliente = APIClient()
+        if quien is None:
+            quien = get_user_model().objects.create_user(f'b{get_user_model().objects.count()}')
+            Solicitud.objects.filter(pk=self.solicitud.pk).update(usuario=quien)
+        cliente.force_authenticate(get_user_model().objects.get(pk=quien.pk))
+        return cliente.post(f'/api/ministraciones/{ministracion}/confirmar/', datos, format='json')
+
+    def test_la_persona_confirma_que_recibio_sus_pagos(self):
+        self.assertIn('Todavía no hay un pago', str(self.confirmar(self.segunda, recibida=True).data))
+        self.assertIn('Cuéntanos', str(self.confirmar(self.primera, recibida=False).data))
+        self.assertEqual(self.confirmar(self.primera, recibida=False, nota='No aparece en mi cuenta.').status_code, 200)
+        self.assertEqual(self.confirmar(self.primera, recibida=True).status_code, 200)  # después sí le llegó
+        self.assertIn('Ya confirmaste', str(self.confirmar(self.primera, recibida=False, nota='x').data))
+        self.assertNotIn('APOYO_RECIBIDO_COMPLETO', self.eventos())
+        self.verificar()
+        self.preparar(self.segunda)
+        self.pagar(self.segunda)
+        self.assertEqual(self.confirmar(self.segunda, recibida=True).status_code, 200)
+        self.solicitud.refresh_from_db()
+        self.assertIn('PAGO_NO_RECIBIDO', self.eventos())
+        self.assertIn('recibió todo su apoyo: $20,000.00 en 2', self.solicitud.historial[-1]['nota'])
+
+    def test_nadie_confirma_el_pago_de_otra_persona(self):
+        from django.contrib.auth import get_user_model
+        ajena = get_user_model().objects.create_user('ajena')
+        self.assertEqual(self.confirmar(self.primera, quien=ajena, recibida=True).status_code, 403)
+        self.assertEqual(self.client.post(f'/api/ministraciones/{self.primera}/confirmar/', {'recibida': True}).status_code, 401)
 
     def test_sin_verificacion_no_se_turna_la_segunda(self):
         self.assertIn('Falta la verificación final en campo', str(self.preparar(self.segunda).data))
@@ -197,7 +235,7 @@ class EscenarioPlantacionesTests(BaseFinanzas):
     def test_con_85_por_ciento_se_paga_la_parte_proporcional(self):
         solicitud, pagado, salida = self.correr(85)
         self.assertEqual((solicitud.monto_aprobado, pagado), (Decimal('30000'), Decimal('25500')))  # RO PS 7.2
-        self.assertEqual(salida.count('Regla comprobada'), 5)  # visita, monto, septiembre, planta y verificación
+        self.assertEqual(salida.count('Regla comprobada'), 6)  # visita, monto, septiembre, planta, oficio y verificación
         self.assertEqual(solicitud.dictamenes.get(tipo='TECNICO').puntaje, Decimal('66.67'))  # 4 de 6 criterios (RO 8.1.2)
 
     def test_las_estadisticas_suman_lo_aprobado_y_lo_pagado(self):

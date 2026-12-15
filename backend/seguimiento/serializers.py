@@ -34,11 +34,12 @@ class InspeccionSerializer(ReglasDelModeloMixin, serializers.ModelSerializer):
     """HU-3.2-01: el área técnica registra (POST multipart) y consulta (GET) las evaluaciones."""
     modalidad_texto = serializers.CharField(source='get_modalidad_display', read_only=True)
     obligacion_texto = serializers.CharField(source='get_obligacion_display', read_only=True)
+    reporte_texto = serializers.CharField(source='reporte.texto', read_only=True, default='')  # "Diciembre 2026"
 
     class Meta:
         model = Inspeccion
         fields = [
-            'id', 'solicitud', 'modalidad', 'modalidad_texto', 'obligacion', 'obligacion_texto',
+            'id', 'solicitud', 'reporte', 'reporte_texto', 'modalidad', 'modalidad_texto', 'obligacion', 'obligacion_texto',
             'fecha', 'resultado', 'observaciones', 'formato', 'registrada_el',
             'porcentaje_ejecutado', 'planta_distribuida',
         ]

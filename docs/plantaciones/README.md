@@ -246,3 +246,19 @@ docker compose exec backend python manage.py datos_ps --borrar   # quita solo es
 ```
 
 Al crearlos dice el folio, la etapa y a qué rol le toca seguir.
+
+## Cambios de diciembre de 2026
+
+- **Sesión del Comité:** se registra el voto de cada integrante. Los invitados no votan y el empate lo decide la
+  Presidencia (RO PS 9.4.1). El acta lleva la votación y la firma de cada asistente, que registra el Coordinador.
+- **Una solicitud por persona:** nadie puede tener dos solicitudes en trámite en el mismo ejercicio. Se reconoce por el
+  correo, o por el nombre completo dentro del mismo programa.
+- **Inicio:** cada programa sale una sola vez.
+- **Contrato:** el correo con el que se envía dice los compromisos que se aceptan.
+- **Pagos:** la persona marca si recibió cada pago y queda en el historial.
+- **Segunda ministración:** el oficio y la solicitud de cheque se generan después de la verificación final, ya con el
+  monto que corresponde a lo ejecutado.
+- **Reportes y evaluación:** ya no se elige si es el final; el sistema dice a qué corresponde.
+- **Copia de la solicitud:** se descarga en PDF junto al acuse.
+- **Persona externa:** en [ejemplo_externo](ejemplo_externo/README.md) está todo para registrar una solicitud de prueba.
+- **datos_ps:** deja cuatro sesiones del Comité hechas y dos solicitudes listas para la siguiente.

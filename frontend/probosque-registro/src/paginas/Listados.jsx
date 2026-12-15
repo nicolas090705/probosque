@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import FirmasActa from "../componentes/FirmasActa";
+import SesionComite from "../componentes/SesionComite";
 import { ESTADOS, nombrePrograma, siglasPrograma } from "../datos/catalogos";
 import { ROLES } from "../datos/usuarios";
 import { useAlmacen } from "../estado/Almacen";
@@ -12,6 +14,8 @@ import {
   puntajeDe,
   RESULTADO,
 } from "../utilidades/listados";
+import { actaSesionComiteDe } from "../utilidades/documentos";
+import { descargarPdf } from "../utilidades/pdf";
 import { puedeSerSoloPlanta } from "../utilidades/plantaciones";
 import { apoyoDe, fechaLarga, pesos } from "../utilidades/reglas";
 import "./Listados.css";
@@ -55,6 +59,7 @@ export default function Listados() {
   const [aviso, setAviso] = useState(null); // { texto, error }
   const [guardando, setGuardando] = useState(false);
   const [priorizando, setPriorizando] = useState(null); // id de la solicitud cuyos criterios se están evaluando
+  const [enSesion, setEnSesion] = useState(false); // formulario de la sesión del Comité (RO 9.4.2) abierto
   const [convocatoriaId, setConvocatoriaId] = useState(null);
   // Copia local del listado para escribir sin esperar a la API; la base de datos es la que manda
   const [listado, setListado] = useState({ techo: "", montos: {} });
@@ -64,13 +69,14 @@ export default function Listados() {
   const elegir = (id) => {
     clearTimeout(temporizador.current);
     setConvocatoriaId(id);
+    setEnSesion(false);
   };
 
   // Al cambiar de convocatoria, o al aprobar o reabrir, se toma lo que tiene la base
   useEffect(() => {
     if (guardado) setListado(guardado);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [convocatoriaId, guardado?.aprobadoEl]);
+  }, [convocatoriaId, guardado?.aprobadoEl, guardado?.sesion]); // sesion: cambia al registrar las firmas del acta
 
   // Al cargar se abre la primera convocatoria que ya tiene solicitudes dictaminadas
   useEffect(() => {
@@ -171,8 +177,9 @@ export default function Listados() {
       .filter((f) => f.resultado === RESULTADO.APROBADA)
       .map((f) => ({ solicitud: f.id, folio_proyecto: f.folioProyecto, monto: aCentavos(f.monto) }));
 
-  const aprobar = async () => {
-    if (!window.confirm("¿Aprobar el listado definitivo? Las solicitudes aprobadas pasarán a ser beneficiarias.")) return;
+  // El Comité aprueba el listado en una sesión con quórum (RO 9.4.2): SesionComite la captura y llama aquí.
+  // Si Django rechaza la sesión o el listado, el error se queda en el formulario para corregirlo.
+  const aprobar = async (sesion) => {
     let consecutivo = 0;
     const ejercicio = convocatoria.fechaApertura.slice(0, 4);
     // Folios provisionales para armar la petición: Django asigna los definitivos (siguen al más alto del
@@ -187,20 +194,37 @@ export default function Listados() {
     // Django guarda la foto del listado y pasa las aprobadas a BENEFICIARIO; si falla, sigue como preliminar
     clearTimeout(temporizador.current);
     const aprobadas = aprobadasDe(filasDefinitivas);
-    await guardarEnBase(
-      () =>
-        aprobarListado(convocatoriaId, {
-          techo: aCentavos(listado.techo),
-          comprometido: calculo.comprometido,
-          disponible: calculo.disponible,
-          filas: filasDefinitivas,
-          aprobadas,
-        }),
-      (r) =>
-        aprobadas.length === 0
+    const r = await aprobarListado(convocatoriaId, {
+      techo: aCentavos(listado.techo),
+      comprometido: calculo.comprometido,
+      disponible: calculo.disponible,
+      filas: filasDefinitivas,
+      aprobadas,
+      sesion,
+    });
+    setEnSesion(false);
+    setAviso({
+      texto:
+        (aprobadas.length === 0
           ? "Listado aprobado sin solicitudes aprobadas: el techo no alcanzó para ninguna."
-          : `Listado aprobado: ${aprobadas.length} solicitud(es) ya son beneficiarias del programa. ${avisoCorreos(r)}`
-    );
+          : `Listado aprobado: ${aprobadas.length} solicitud(es) ya son beneficiarias del programa. ${avisoCorreos(r)}`) +
+        " Ya puedes descargar el acta de la sesión del Comité.",
+    });
+  };
+
+  // Acta de la sesión del Comité en PDF (la firma electrónicamente la Secretaría Técnica)
+  const descargarActa = async () => {
+    try {
+      await descargarPdf(
+        actaSesionComiteDe({
+          convocatoria,
+          listado,
+          rechazadas: rechazadas.map((s) => ({ folio: s.folio, nombre: nombreDe(s) })),
+        })
+      );
+    } catch (e) {
+      setAviso({ texto: `No se pudo generar el acta: ${e.message}`, error: true });
+    }
   };
 
   const reabrir = async () => {
@@ -232,7 +256,9 @@ export default function Listados() {
               <select id="li-convocatoria" value={convocatoriaId ?? ""} onChange={(e) => elegir(Number(e.target.value))}>
                 {convocatorias.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {nombrePrograma(c.programa)} {c.fechaApertura.slice(0, 4)}
+                    {/* El número y el cierre distinguen dos convocatorias del mismo programa */}
+                    {nombrePrograma(c.programa)} {c.fechaApertura.slice(0, 4)} · n.º {c.id} · cierra {c.fechaClausura}
+                    {leerListado(c.id).aprobadoEl ? " · aprobado" : ""}
                   </option>
                 ))}
               </select>
@@ -271,10 +297,19 @@ export default function Listados() {
               Listado definitivo aprobado el {fechaLarga(listado.aprobadoEl)}. Las solicitudes aprobadas ya tienen
               folio de proyecto y son personas beneficiarias.
               {tardias.length > 0 && ` Hay ${tardias.length} factible(s) que llegaron después: están abajo, en lista de espera.`}{" "}
+              {listado.sesion && (
+                <>
+                  Lo aprobó el Comité en la {listado.sesion.numero} ({fechaLarga(listado.sesion.fecha)}).{" "}
+                  <button type="button" className="app-enlace" onClick={descargarActa}>Descargar acta de la sesión (PDF)</button>{" "}
+                </>
+              )}
               {esCoordinador && (
                 <button type="button" className="app-enlace" disabled={guardando} onClick={reabrir}>Reabrir listado</button>
               )}
             </p>
+          )}
+          {aprobado && listado.sesion && (
+            <FirmasActa convocatoriaId={convocatoriaId} sesion={listado.sesion} puedeFirmar={esCoordinador} />
           )}
 
 
@@ -418,20 +453,24 @@ export default function Listados() {
                     : faltanMontos
                     ? "Captura el monto del apoyo de todas las solicitudes para poder aprobar."
                     : esCoordinador
-                      ? "Revisa la asignación. Al aprobar se generan los folios de proyecto."
+                      ? "Revisa la asignación. El listado se aprueba en sesión del Comité: registra la sesión y su asistencia (RO 9.4.2). Al aprobar se generan los folios de proyecto."
                       : "El borrador está listo. El Coordinador del Comité es quien aprueba el listado definitivo."}
               </p>
-              {esCoordinador && (
+              {esCoordinador && !enSesion && (
                 <button
                   type="button"
                   className="app-boton app-boton--primario"
                   disabled={sinTecho || faltanMontos || sinPrioridad > 0 || guardando}
-                  onClick={aprobar}
+                  onClick={() => setEnSesion(true)}
                 >
-                  {guardando ? "Guardando..." : "Aprobar listado definitivo"}
+                  Registrar la sesión del Comité y aprobar
                 </button>
               )}
             </div>
+          )}
+
+          {esCoordinador && enSesion && !aprobado && (
+            <SesionComite programa={convocatoria.programa} onCancelar={() => setEnSesion(false)} onAprobar={aprobar} />
           )}
 
           {tardias.length > 0 && (

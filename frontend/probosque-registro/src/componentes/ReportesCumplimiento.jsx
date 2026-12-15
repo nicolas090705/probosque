@@ -142,7 +142,9 @@ export default function ReportesCumplimiento({ solicitudId }) {
       )}
 
       {!abierto && puedeEnviar && (
-        <button type="button" className="app-boton app-boton--primario" onClick={abrir}>Enviar un reporte</button>
+        <button type="button" className="app-boton app-boton--primario" onClick={abrir}>
+          {periodos.length || faltaEntregable ? "Enviar un reporte" : "Enviar mi informe final"}
+        </button>
       )}
       {!puedeEnviar && <p className="rc-vacio">Ya enviaste todos tus reportes y tu informe final.</p>}
       {!tieneFinal && !puedeFinal && (
@@ -166,12 +168,9 @@ export default function ReportesCumplimiento({ solicitudId }) {
         <form onSubmit={enviar} noValidate className="rc-formulario">
           <div className="db-campos">
             <div className="app-campo">
-              <label htmlFor="rc-tipo">Tipo de reporte</label>
-              <select id="rc-tipo" value={datos.tipo} onChange={(e) => setDatos({ ...datos, tipo: e.target.value })}>
-                {periodos.length > 0 && <option value="PERIODICO">Reporte mensual</option>}
-                {faltaEntregable && <option value="ENTREGABLE">{TITULO.ENTREGABLE}</option>}
-                {puedeFinal && <option value="FINAL">{tituloDe("FINAL")}</option>}
-              </select>
+              {/* No se elige: lo que sigue depende de lo que ya se envió (mensuales, entregable y al último el final) */}
+              <label htmlFor="rc-tipo">Corresponde a</label>
+              <input id="rc-tipo" readOnly value={datos.tipo === "PERIODICO" ? "Reporte mensual" : tituloDe(datos.tipo)} />
             </div>
             {datos.tipo === "PERIODICO" && (
               <div className="app-campo">

@@ -80,3 +80,43 @@ export function factiblesTardias(preliminar, filasAprobadas = []) {
   const enListado = new Set(filasAprobadas.map((f) => f.id));
   return preliminar.filter((s) => !enListado.has(s.id));
 }
+
+// ---------- RO 9.4.2 · Quórum de la sesión del Comité ----------
+// comite: lo que regresa /api/listados/comite/ · asistencia: { clave: { asistio, nombre, suplente } }
+// Misma regla que aprobacion/comite.py (Django es quien decide; esto solo avisa mientras se llena el formulario):
+// la mitad más uno de Presidencia, Secretaría Técnica y vocales, y las personas que deben estar presentes.
+export function quorumDe(comite, asistencia) {
+  const vino = (clave) => Boolean(asistencia[clave]?.asistio);
+  const presentes = comite.integrantes.filter((i) => i.cuenta_quorum && vino(i.clave)).length;
+  const corto = (i) => {
+    const [cargo, detalle] = i.cargo.split(" · ");
+    return cargo === "Vocal" || cargo === "Invitado" ? detalle : cargo;
+  };
+  let faltan = comite.integrantes.filter((i) => comite.obligatorios.includes(i.clave) && !vino(i.clave)).map(corto);
+  // Guardabosques: basta la Presidencia o la Secretaría Técnica (RO PEG 9.4.2, "y/o")
+  if (comite.minimo_presentes === "alguno" && faltan.length < comite.obligatorios.length) faltan = [];
+  return {
+    presentes,
+    base: comite.base_quorum,
+    requerido: comite.quorum,
+    faltan,
+    hay: presentes >= comite.quorum && faltan.length === 0,
+  };
+}
+
+// RO 9.4.1 · Votación del listado: votan las personas con voz y voto y el empate lo decide la Presidencia.
+// Django hace la misma cuenta (aprobacion/comite.py, contar_votos); aquí es para verla mientras se captura.
+export const VOTO = { A_FAVOR: "A favor", EN_CONTRA: "En contra", ABSTENCION: "Abstención" };
+
+export function votacionDe(comite, asistencia) {
+  const votan = comite.integrantes.filter((i) => i.calidad === "VOZ_Y_VOTO" && asistencia[i.clave]?.asistio);
+  const cuantos = (voto) => votan.filter((i) => asistencia[i.clave].voto === voto).length;
+  const [aFavor, enContra, abstenciones] = Object.keys(VOTO).map(cuantos);
+  const presidencia = asistencia.PRESIDENCIA?.asistio ? asistencia.PRESIDENCIA.voto : "";
+  return {
+    aFavor, enContra, abstenciones,
+    faltan: votan.length - aFavor - enContra - abstenciones,
+    empate: aFavor === enContra,
+    aprobado: aFavor === enContra ? presidencia === "A_FAVOR" : aFavor > enContra,
+  };
+}

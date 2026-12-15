@@ -77,6 +77,21 @@ class Convocatoria(models.Model):
     def clean(self):
         if self.fecha_apertura and self.fecha_clausura and self.fecha_clausura < self.fecha_apertura:
             raise ValidationError({'fecha_clausura': 'La fecha de clausura debe ser posterior a la de apertura.'})
+        # Una sola convocatoria vigente por programa: no se publica otra del mismo programa mientras haya una
+        # abierta (o próxima) cuyo periodo de registro se encime con el nuevo. Ya cerrada, sí se publica la siguiente.
+        if self.programa_id and self.fecha_apertura and self.fecha_clausura:
+            vigente = Convocatoria.objects.filter(
+                programa_id=self.programa_id,
+                # no cerrada (abierta o próxima) y que siga vigente cuando abra la nueva...
+                fecha_clausura__gte=max(timezone.localdate(), self.fecha_apertura),
+                # ...y que abra antes de que cierre la nueva: los periodos se enciman
+                fecha_apertura__lte=self.fecha_clausura,
+            ).exclude(pk=self.pk).order_by('fecha_apertura').first()
+            if vigente:
+                raise ValidationError(
+                    f'Ya hay una convocatoria {vigente.estado} de {vigente.programa} (del {vigente.fecha_apertura:%d/%m/%Y} '
+                    f'al {vigente.fecha_clausura:%d/%m/%Y}). Publica la siguiente cuando cierre, con fechas posteriores.'
+                )
 
 
 class Delegacion(models.TextChoices):
@@ -477,6 +492,21 @@ def modalidades_mfs(datos):
         valor = (datos or {}).get(campo) or []
         return valor if isinstance(valor, list) else [valor]
     return set(lista('estudiosTecnicos')) | set(lista('certificacionesFsc'))
+
+
+def solicitud_en_tramite(solicitud):
+    """Otra solicitud vigente de la misma persona en el mismo ejercicio, o None. Es la misma persona si usa el mismo
+    correo (en cualquier programa) o si repite nombre completo dentro del mismo programa. Las no factibles y las dadas
+    de baja no cuentan. Regla pedida para el portal; las RO PS solo obligan a informar otros apoyos (8.1.7 q)."""
+    misma = models.Q(correo__iexact=(solicitud.correo or '').strip()) | models.Q(
+        nombres__iexact=(solicitud.nombres or '').strip(),
+        primer_apellido__iexact=(solicitud.primer_apellido or '').strip(),
+        segundo_apellido__iexact=(solicitud.segundo_apellido or '').strip(),
+        convocatoria__programa_id=solicitud.convocatoria.programa_id,
+    )
+    return (Solicitud.objects.filter(misma, convocatoria__fecha_apertura__year=solicitud.convocatoria.fecha_apertura.year)
+            .exclude(estado__in=[Solicitud.Estado.NO_FACTIBLE, Solicitud.Estado.BAJA])
+            .exclude(pk=solicitud.pk).select_related('convocatoria__programa').first())
 
 
 def beneficiaria_anterior_mfs(solicitud):

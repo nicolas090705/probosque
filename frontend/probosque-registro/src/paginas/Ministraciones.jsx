@@ -62,7 +62,7 @@ export default function Ministraciones() {
           onCerrar={() => setAbierta(null)}
           onAsignado={(nuevas) => {
             setMinistraciones((antes) => [...antes.filter((m) => m.solicitud !== filaAbierta.id), ...nuevas]);
-            setAviso(`${filaAbierta.folioProyecto}: se asignó el esquema "${nuevas[0].esquema}".`);
+            setAviso(`${filaAbierta.folioProyecto}: quedó aprobado el esquema "${nuevas[0].esquema}".`);
             setAbierta(null);
           }}
         />
@@ -115,14 +115,14 @@ export default function Ministraciones() {
                         <button
                           type="button"
                           className="app-boton"
-                          aria-label={`${f.ministraciones.length ? "Ver" : "Asignar"} las ministraciones de ${f.folioProyecto}`}
+                          aria-label={`${f.ministraciones.length ? "Ver" : "Revisar"} las ministraciones de ${f.folioProyecto}`}
                           onClick={() => {
                             setAviso("");
                             setAbierta(f.id);
                             window.scrollTo({ top: 0, behavior: "smooth" });
                           }}
                         >
-                          {f.ministraciones.length ? "Ver" : "Asignar"}
+                          {f.ministraciones.length ? "Ver" : "Revisar esquema"}
                         </button>
                       </td>
                     </tr>
@@ -161,6 +161,9 @@ function AsignarEsquema({ fila, onCerrar, onAsignado }) {
 
   // Igual que Django: con soportes o en trámite ya no se cambia el esquema
   const avanzado = fila.ministraciones.some((m) => m.estado !== "PROGRAMADA" || m.soportes.length > 0);
+
+  // Si las RO solo permiten un esquema no hay nada que elegir: el Comité lo aprueba
+  const unico = esquemas?.length === 1;
 
   const asignar = async () => {
     if (!elegido) {
@@ -214,15 +217,17 @@ function AsignarEsquema({ fila, onCerrar, onAsignado }) {
         <p className="app-aviso" role="status">
           Ya hay ministraciones con soportes o en trámite de pago: el esquema ya no se cambia.
         </p>
-      ) : esquemas === null ? (
+      ) : unico && fila.ministraciones.length > 0 ? null : esquemas === null ? (
         <p className="app-aviso" role="status">Cargando esquemas...</p>
       ) : (
         <>
           <fieldset className="fi-esquemas">
-            <legend>{fila.ministraciones.length ? "Cambiar el esquema" : "Esquemas que permiten las Reglas de Operación"}</legend>
+            <legend>{unico ? "Esquema que marcan las Reglas de Operación" : fila.ministraciones.length ? "Cambiar el esquema" : "Esquemas que permiten las Reglas de Operación"}</legend>
             {esquemas.map((e) => (
               <label key={e.clave} className="fi-opcion">
-                <input type="radio" name="mi-esquema" value={e.clave} checked={elegido === e.clave} onChange={() => setElegido(e.clave)} />
+                {!unico && (
+                  <input type="radio" name="mi-esquema" value={e.clave} checked={elegido === e.clave} onChange={() => setElegido(e.clave)} />
+                )}
                 <span>
                   {e.nombre}
                   <small>{e.montos.map((monto, i) => `${i + 1}.ª ${pesos(monto)}`).join(" · ")}</small>
@@ -233,7 +238,7 @@ function AsignarEsquema({ fila, onCerrar, onAsignado }) {
           {error && <p className="app-aviso app-aviso--alerta" role="alert">{error}</p>}
           <div className="fo-acciones">
             <button type="button" className="app-boton app-boton--primario" disabled={guardando} onClick={asignar}>
-              {guardando ? "Guardando..." : "Asignar esquema"}
+              {guardando ? "Guardando..." : unico ? "Aprobar esquema" : "Asignar esquema"}
             </button>
           </div>
         </>

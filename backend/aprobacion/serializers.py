@@ -24,7 +24,7 @@ class ListadoSerializer(serializers.ModelSerializer):
     """Lo que regresa GET /api/listados/: el listado de cada convocatoria."""
     class Meta:
         model = Listado
-        fields = ['convocatoria', 'techo', 'montos', 'aprobado_el', 'comprometido', 'disponible', 'filas']
+        fields = ['convocatoria', 'techo', 'montos', 'aprobado_el', 'comprometido', 'disponible', 'filas', 'sesion']
 
 
 class BorradorListadoSerializer(serializers.Serializer):
@@ -43,6 +43,8 @@ class AprobarListadoSerializer(serializers.Serializer):
     disponible = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0)
     filas = serializers.ListField(child=serializers.DictField())
     aprobadas = AprobadaSerializer(many=True)
+    # RO 9.4.2: el listado lo aprueba el Comité en sesión con quórum (aprobacion/comite.py)
+    sesion = serializers.DictField()
 
 
 class ImportarListadoSerializer(serializers.Serializer):
@@ -120,6 +122,13 @@ class ValidarContratoSerializer(serializers.Serializer):
     """Cuerpo de POST /api/contratos/validar/: validado=true lo valida, false le quita la validación."""
     solicitud = serializers.IntegerField()
     validado = serializers.BooleanField()
+
+
+class FirmarActaSerializer(serializers.Serializer):
+    """Cuerpo de POST /api/listados/firmar-acta/ (RO 9.4.2: el acta la firman quienes asistieron)."""
+    convocatoria = serializers.IntegerField()
+    claves = serializers.ListField(child=serializers.CharField(), allow_empty=False,
+                                   help_text='Claves de las personas asistentes que firman (PRESIDENCIA, VOCAL_1...).')
 
 
 class EnvioContratoSerializer(serializers.Serializer):

@@ -240,3 +240,43 @@
 /* Plantaciones, concepto II: apoyo solo con planta cuando no hay presupuesto */
 .li-solo-planta { display: flex; gap: 0.35rem; align-items: center; justify-content: flex-end; font-size: 0.8rem; }
 .li-solo-planta input { width: auto; }
+/* RO 9.4.2 · Sesión del Comité que aprueba el listado */
+.li-sesion {
+  margin-top: 16px;
+}
+
+.li-sesion-datos {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px 16px;
+}
+
+.li-sesion-ancho {
+  grid-column: 1 / -1;
+}
+
+.li-sesion-subtitulo {
+  margin: 20px 0 8px;
+  font-size: 1rem;
+}
+
+.li-asistencia input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 160px;
+}
+
+.li-calidad {
+  display: block;
+  color: var(--tinta-suave);
+}
+
+.li-sin-quorum {
+  color: var(--alerta, #9b2c2c);
+}
+
+/* Firmas del acta de la sesión del Comité (componentes/FirmasActa.jsx) */
+.li-firmas { margin-bottom: 1.25rem; }
+.li-firmas summary { cursor: pointer; }
+.li-firmas ul { list-style: none; margin: 0.75rem 0; padding: 0; }
+.li-firmas li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.5rem 0; border-top: 1px solid #e3e3e3; }
+.li-firmas small { display: block; }

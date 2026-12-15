@@ -360,7 +360,8 @@ def expediente_de(solicitud):
     [{'etapa', 'documento', 'listo': bool, 'detalle'}]. Lo usan la pantalla y Cierre.clean()."""
     formalizacion = formalizacion_de(solicitud)
     dictamenes = list(solicitud.dictamenes.all())
-    ministraciones = list(solicitud.ministraciones.all())
+    # La segunda ministración de Plantaciones ajustada a $0 no se paga: no detiene el cierre
+    ministraciones = [m for m in solicitud.ministraciones.all() if m.monto]
     pagadas = [m for m in ministraciones if m.estado == Ministracion.Estado.PAGADA]
     reportes = list(solicitud.reportes.all())
     informe_final = any(r.tipo == Reporte.Tipo.FINAL for r in reportes)

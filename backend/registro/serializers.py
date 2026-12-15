@@ -6,7 +6,7 @@ import os
 from django.core.exceptions import ObjectDoesNotExist, ValidationError as DjangoValidationError
 from rest_framework import serializers
 
-from .models import Convocatoria, Documento, Programa, Solicitud
+from .models import Convocatoria, Documento, Programa, Solicitud, solicitud_en_tramite
 
 
 class ReglasDelModeloMixin:
@@ -144,6 +144,18 @@ class SolicitudSerializer(ReglasDelModeloMixin, serializers.ModelSerializer):
             except ObjectDoesNotExist:
                 pass
         return {'regla': regla, 'puntaje': float(puntaje) if puntaje is not None else None}
+
+    def validate(self, attrs):
+        """Al registrar (en línea o en ventanilla) una persona no puede tener otra solicitud en trámite en el mismo
+        ejercicio: ni en la misma convocatoria ni en otra."""
+        attrs = super().validate(attrs)
+        activa = solicitud_en_tramite(Solicitud(**attrs)) if self.instance is None else None
+        if activa:
+            # Sin folio ni programa: quien escribe el nombre o el correo de otra persona no debe enterarse de su trámite
+            raise serializers.ValidationError(
+                'Ya hay una solicitud en trámite con tus datos en este ejercicio: no se puede aplicar a dos convocatorias. '
+                'Consulta cómo va con el folio de tu acuse en "Consultar mi solicitud".')
+        return attrs
 
     def validate_datos_programa(self, datos):
         if not isinstance(datos, dict):

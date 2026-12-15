@@ -82,7 +82,8 @@ class ReporteViewSet(viewsets.GenericViewSet, mixins.ListModelMixin):
 class InspeccionViewSet(viewsets.ModelViewSet):
     """HU-3.2-01 · Evaluaciones de campo o de gabinete del área técnica.
       GET  /api/inspecciones/?solicitud=<id>
-      POST /api/inspecciones/  multipart {solicitud, modalidad, obligacion, fecha, resultado, observaciones, formato}"""
+      POST /api/inspecciones/  multipart {solicitud, reporte, modalidad, obligacion, fecha, resultado, observaciones, formato}
+    reporte: el mes (o entregable) que se evalúa; en la evaluación final no se manda, es el informe final."""
 
     queryset = Inspeccion.objects.select_related('solicitud')
     serializer_class = InspeccionSerializer
@@ -94,12 +95,22 @@ class InspeccionViewSet(viewsets.ModelViewSet):
             inspeccion = serializer.save()
             inspeccion.solicitud.anotar(
                 f'El área técnica registró una evaluación {inspeccion.get_modalidad_display().lower()} de las '
-                f'{inspeccion.get_obligacion_display().lower()} el {inspeccion.fecha:%d/%m/%Y}: '
+                f'{inspeccion.get_obligacion_display().lower()}'
+                + (f' ({inspeccion.reporte.texto})' if inspeccion.reporte_id else '')
+                + f' el {inspeccion.fecha:%d/%m/%Y}: '
                 f'{inspeccion.get_resultado_display().lower()}.'
                 + (f' Observaciones: {inspeccion.observaciones.strip()}' if inspeccion.observaciones.strip() else '')
                 + self.fuera_de_plazo(inspeccion),
                 evento='INSPECCION_REGISTRADA',
             )
+            if inspeccion.es_verificacion_ps:
+                # La segunda ministración queda desde ahora con lo que corresponde: así el oficio y la solicitud de
+                # cheque salen con el monto correcto. Import aquí adentro porque finanzas importa seguimiento.
+                from finanzas.models import ajustar_segunda_ps
+                segunda = inspeccion.solicitud.ministraciones.filter(numero__gt=1, estado='PROGRAMADA').last()
+                texto = ajustar_segunda_ps(segunda) if segunda else ''
+                if texto:
+                    inspeccion.solicitud.anotar(f'Segunda ministración:{texto}', evento='MINISTRACION_AJUSTADA')
 
     @staticmethod
     def fuera_de_plazo(inspeccion):

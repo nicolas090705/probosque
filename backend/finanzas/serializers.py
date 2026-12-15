@@ -34,6 +34,7 @@ class MinistracionSerializer(serializers.ModelSerializer):
             'id', 'solicitud', 'folio', 'folio_proyecto', 'numero', 'de_total', 'esquema', 'monto', 'estado',
             'estado_texto', 'asignada_el', 'turnada_el', 'forma_pago', 'forma_pago_texto', 'importe', 'referencia',
             'pagada_el', 'comprobante', 'notificada_el', 'soportes', 'pendientes', 'justificacion_cheque', 'visto_bueno_cheque',
+            'recibida', 'recibida_el', 'nota_recepcion',
         ]
 
     def get_pendientes(self, ministracion):
@@ -61,6 +62,12 @@ class RegistrarPagoSerializer(serializers.Serializer):
     comprobante = serializers.FileField(help_text='Copia del cheque o comprobante del depósito (PDF).')
     justificacion_cheque = serializers.CharField(required=False, allow_blank=True, help_text='Plantaciones, solo con cheque.')
     visto_bueno_cheque = serializers.FileField(required=False, help_text='Plantaciones, solo con cheque (PDF).')
+
+
+class ConfirmarPagoSerializer(serializers.Serializer):
+    """Cuerpo de POST /api/ministraciones/<id>/confirmar/ (con el token de la persona beneficiaria)"""
+    recibida = serializers.BooleanField()
+    nota = serializers.CharField(required=False, allow_blank=True, help_text='Obligatoria si contesta que no lo recibió.')
 
 
 class ReintegroSerializer(serializers.ModelSerializer):

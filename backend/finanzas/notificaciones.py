@@ -44,6 +44,32 @@ def avisar_pago_disponible(ministracion):
     return _enviar(f'PROBOSQUE · Pago disponible · {s.folio_proyecto}', mensaje, s, 'pago disponible')
 
 
+def avisar_pago_realizado(ministracion):
+    """Aviso automático en cuanto Finanzas registra el pago (HU-4.1-03). Es un aviso, no la acción: si el correo
+    falla el pago queda registrado igual y la respuesta lo dice (correo_enviado). Para el cheque, la Delegación
+    sigue avisando cuando ya se puede recoger (HU-4.1-04)."""
+    s = ministracion.solicitud
+    if ministracion.forma_pago == ministracion.FormaPago.CHEQUE:
+        como = (f'Se emitió el cheque número {ministracion.referencia}. La Delegación Regional Forestal {s.delegacion} '
+                f'le avisará cuando pueda recogerlo.')
+    else:
+        clabe = getattr(getattr(s, 'cuenta_bancaria', None), 'clabe', '')
+        como = (f'Se depositó por transferencia a su cuenta con CLABE terminada en {clabe[-4:]} '
+                f'(clave de rastreo {ministracion.referencia}).')
+    mensaje = (
+        f'Estimada persona beneficiaria ({s.nombres} {s.primer_apellido}):\n\n'
+        f'La Dirección de Administración, Finanzas y de Gestión Documental registró el pago de la ministración '
+        f'{ministracion.numero} de {ministracion.de_total} de su apoyo del programa {s.convocatoria.programa.nombre} '
+        f'(folio de proyecto {s.folio_proyecto}).\n\n'
+        f'Importe: ${ministracion.importe:,.2f}\n'
+        f'Fecha del pago: {ministracion.pagada_el:%d/%m/%Y}\n\n'
+        f'{como}\n\n'
+        f'Consulte su comprobante y confirme si recibió el pago en {settings.FRONTEND_URL}/#/estatus?pestana=pagos.\n\n'
+        f'Este correo se generó automáticamente; no lo responda.'
+    )
+    return _enviar(f'PROBOSQUE · Pago realizado · {s.folio_proyecto}', mensaje, s, 'pago realizado')
+
+
 def avisar_reintegro(reintegro):
     """HU-4.2-01: requerimiento de reintegro con el importe y la cuenta de PROBOSQUE. El reintegro ya quedó
     guardado y la persona lo ve en "Mis solicitudes" (HU-4.2-02): si el correo falla solo se regresa False."""

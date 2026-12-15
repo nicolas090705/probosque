@@ -63,7 +63,7 @@ export default function DiagnosticoCampo() {
   const guardado = (diagnostico) => {
     setDiagnosticos((antes) => [diagnostico, ...antes.filter((d) => d.solicitud !== diagnostico.solicitud)]);
     setAviso(
-      `${diagnostico.folio}: Diagnóstico Técnico guardado. Resultado de campo: ` +
+      `${diagnostico.folio}: Diagnóstico Técnico guardado. Dictamen técnico: ` +
         `${diagnostico.resultado === "FACTIBLE" ? "factible" : "no factible"}. Pasa al Área Técnica para el dictamen técnico.`
     );
   };
@@ -374,7 +374,7 @@ function FormularioDiagnostico({ solicitud, onCerrar, onGuardado }) {
       {existente && (
         <div className="dt-resultado">
           <p>
-            Resultado de campo: <strong>{existente.resultado === "FACTIBLE" ? "factible" : "no factible"}</strong>
+            Dictamen técnico: <strong>{existente.resultado === "FACTIBLE" ? "factible" : "no factible"}</strong>
             {" "}· superficie verificada {existente.superficie_verificada} ha de la poligonal de {existente.superficie_poligono} ha.
           </p>
           {existente.motivos?.length > 0 && <ul className="dt-motivos">{existente.motivos.map((m) => <li key={m}>{m}</li>)}</ul>}
@@ -483,7 +483,7 @@ function FormularioDiagnostico({ solicitud, onCerrar, onGuardado }) {
                 </label>
                 <ZonaArchivo id="dc-acuerdo" archivos={acuerdo} accept=".pdf" onCambiar={setAcuerdo}
                   texto={existente?.acuerdo_sobrevivencia ? "Ya hay un acuerdo adjunto; puedes cambiarlo" : undefined} />
-                <small className="dt-ayuda">Sin el acuerdo el resultado de campo es "no factible".</small>
+                <small className="dt-ayuda">Sin el acuerdo el dictamen técnico es "no factible".</small>
               </div>
             )}
           </div>

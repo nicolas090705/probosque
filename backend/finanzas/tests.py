@@ -9,7 +9,7 @@ from registro.models import Convocatoria, Programa, Solicitud
 from seguimiento.models import Inspeccion, Reporte, mes_de, periodos_del_contrato
 from seguimiento.tests import BaseSeguimiento, pdf
 
-from .models import Ministracion
+from .models import Ministracion, soportes_requeridos
 
 CLABE = '002010077777777771'  # CLABE de ejemplo con dígito de control válido
 
@@ -28,9 +28,14 @@ class BaseFinanzas(BaseSeguimiento):
     def subir(self, ministracion, tipo):
         return self.client.post(f'/api/ministraciones/{ministracion}/soportes/', {'tipo': tipo, 'archivo': pdf(f'{tipo}.pdf')}, format='multipart')
 
-    def preparar(self, ministracion, tipos=('SOLICITUD_CHEQUE', 'RECIBO')):
+    def preparar(self, ministracion, tipos=None):
+        if tipos is None:  # los que piden las RO de su programa
+            tipos = soportes_requeridos(Ministracion.objects.get(pk=ministracion))
         for tipo in tipos:
-            self.assertEqual(self.subir(ministracion, tipo).status_code, 200)
+            r = self.subir(ministracion, tipo)
+            if r.status_code == 400 and tipo != 'OTRO':
+                return r  # todavía no procede tramitarla: el motivo viene en la respuesta
+            self.assertEqual(r.status_code, 200)
         return self.client.post(f'/api/ministraciones/{ministracion}/turnar/')
 
     def pagar(self, ministracion, **cambios):
@@ -85,7 +90,7 @@ class MinistracionesGuardabosquesTests(BaseFinanzas):
         self.assertEqual(self.asignar('PEG-2').status_code, 201)
         self.assertEqual(Ministracion.objects.filter(solicitud=self.solicitud).count(), 2)
         # Con un soporte ya no se cambia
-        self.subir(Ministracion.objects.get(solicitud=self.solicitud, numero=1).id, 'RECIBO')
+        self.subir(Ministracion.objects.get(solicitud=self.solicitud, numero=1).id, 'SOLICITUD_CHEQUE')
         r = self.asignar('PEG-1')
         self.assertEqual(r.status_code, 400)
         self.assertIn('ya no se cambia', str(r.data))
@@ -128,6 +133,12 @@ class MinistracionesGuardabosquesTests(BaseFinanzas):
         self.assertEqual(r.status_code, 200, r.data)
         self.assertEqual(r.data['estado'], 'PAGADA')
         self.assertIn('PAGO_REGISTRADO', self.eventos())
+        # Al pagar, la persona recibe el aviso por correo en automático
+        self.assertTrue(r.data['correo_enviado'])
+        self.assertIn('Pago realizado', mail.outbox[-1].subject)
+        self.assertIn('RASTREO123', mail.outbox[-1].body)
+        self.assertIn('pestana=pagos', mail.outbox[-1].body)
+        self.assertIn('PAGO_AVISADO', self.eventos())
 
         # Ventanilla: avisa por correo con el importe y la CLABE enmascarada
         r = self.client.post(f'/api/ministraciones/{primera}/notificar/')
@@ -143,6 +154,44 @@ class MinistracionesGuardabosquesTests(BaseFinanzas):
         self.evaluar_peg(final=True)
         self.assertEqual(self.client.post(f'/api/ministraciones/{segunda}/turnar/').status_code, 200)
 
+    def test_la_persona_consulta_sus_pagos_con_sus_documentos(self):
+        self.reportes_bloque_peg(1, 2)
+        self.evaluar_peg(final=False)
+        primera = self.asignar('PEG-2').data[0]['id']
+        self.assertEqual(self.preparar(primera).status_code, 200)
+        self.assertEqual(self.pagar(primera).status_code, 200)
+        self.assertIn(self.client.get('/api/ministraciones/mias/').status_code, (401, 403))  # sin token no
+        self.entrar_como_beneficiario()
+        mias = self.client.get('/api/ministraciones/mias/').data
+        self.assertEqual([m['estado'] for m in mias], ['PAGADA', 'PROGRAMADA'])
+        self.assertTrue(mias[0]['comprobante'].endswith('.pdf'))
+        self.assertEqual({s['tipo'] for s in mias[0]['soportes']}, {'SOLICITUD_CHEQUE'})
+
+    def test_si_el_correo_falla_el_pago_queda_registrado(self):
+        from unittest.mock import patch
+        self.reportes_bloque_peg(1, 2)
+        self.evaluar_peg(final=False)
+        primera = self.asignar('PEG-2').data[0]['id']
+        self.assertEqual(self.preparar(primera).status_code, 200)
+        with patch('finanzas.notificaciones.send_mail', side_effect=OSError('SMTP caído')):
+            r = self.pagar(primera)
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertFalse(r.data['correo_enviado'])
+        self.assertEqual(Ministracion.objects.get(pk=primera).estado, 'PAGADA')
+        self.assertNotIn('PAGO_AVISADO', self.eventos())
+
+    def test_un_solo_oficio_de_la_delegacion_por_ministracion(self):
+        primera = self.asignar('PEG-2').data[0]['id']
+        self.assertEqual(self.subir(primera, 'OFICIO_DELEGACION').status_code, 200)
+        r = self.subir(primera, 'OFICIO_DELEGACION')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('ya emitió el oficio', str(r.data))
+
+    def test_guardabosques_no_pide_oficio_de_la_delegacion_ni_recibo(self):
+        # RO PEG 10.1 XIII: la solicitud del recurso sale de la evaluación interna; el acuse va después del depósito
+        primera = Ministracion.objects.get(pk=self.asignar('PEG-2').data[0]['id'])
+        self.assertEqual(soportes_requeridos(primera), ['SOLICITUD_CHEQUE'])
+
     def test_no_se_paga_sin_turnar_ni_se_notifica_sin_pagar(self):
         primera = self.asignar('PEG-1').data[0]['id']
         self.assertEqual(self.pagar(primera).status_code, 400)
@@ -157,14 +206,18 @@ class MinistracionesSetentaTreintaTests(BaseFinanzas):
         esquemas = self.client.get(f'/api/ministraciones/esquemas/?solicitud={self.solicitud.id}').data
         self.assertEqual(esquemas[0]['montos'], ['17885.00', '7665.00'])  # 70% y 30% de 25,550
         primera, segunda = [m['id'] for m in self.asignar('70-30').data]
-        self.assertEqual(self.preparar(primera).status_code, 200)  # sin reportes: la regla es solo de Guardabosques
+        # RO PS 10.1 k: la solicitud del recurso va después del oficio de solicitud de pago de la Delegación
+        r = self.preparar(primera, ('SOLICITUD_CHEQUE',))
+        self.assertIn('Oficio de solicitud de pago de la Delegación Regional Forestal', str(r.data))
+        self.assertEqual(self.preparar(primera, ('OFICIO_DELEGACION',)).status_code, 200)  # sin reportes: regla solo de PEG
+        self.assertIn('OFICIO_PAGO_EMITIDO', self.eventos())
         self.assertEqual(self.pagar(primera).status_code, 200)
         r = self.preparar(segunda)
         self.assertIn('evaluación final', str(r.data))
         Reporte.objects.create(solicitud=self.solicitud, tipo='FINAL', actividades='Listo', archivo=pdf())
         Inspeccion.objects.create(solicitud=self.solicitud, modalidad='CAMPO', obligacion='FINAL', fecha=self.hoy,
                                   resultado='CUMPLE', formato=pdf())
-        self.assertEqual(self.client.post(f'/api/ministraciones/{segunda}/turnar/').status_code, 200)
+        self.assertEqual(self.preparar(segunda).status_code, 200)
 
 
 class ReintegrosTests(BaseFinanzas):

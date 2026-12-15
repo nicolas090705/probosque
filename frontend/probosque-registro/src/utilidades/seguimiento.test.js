@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  estaFormalizada, mesLargo, mesesDeCumplimiento, periodosPendientes, validarEntrega, validarInspeccion, validarReporte, validarVale,
+  estaFormalizada, mesLargo, mesesDeCumplimiento, mesTitulo, opcionesDeEvaluacion, periodosPendientes, validarEntrega,
+  validarInspeccion, validarReporte, validarVale,
 } from "./seguimiento";
 
 const archivo = (name) => ({ name });
@@ -35,8 +36,8 @@ describe("HU-3.1-01 · reportes de cumplimiento", () => {
 });
 
 describe("HU-3.2-01 · inspecciones", () => {
-  const base = { modalidad: "CAMPO", obligacion: "INTERMEDIA", fecha: "2026-12-01", resultado: "CUMPLE" };
-  const contexto = { firmadoEl: "2026-10-01", hoy: "2026-12-04", tieneInformeFinal: false };
+  const base = { reporte: 7, modalidad: "CAMPO", obligacion: "INTERMEDIA", fecha: "2026-12-01", resultado: "CUMPLE" };
+  const contexto = { firmadoEl: "2026-10-01", hoy: "2026-12-04", finalLista: false, motivoFinal: "Se habilita cuando envíe su informe final." };
 
   it("una evaluación intermedia que cumple no pide formato", () => {
     expect(validarInspeccion(base, contexto)).toEqual({});
@@ -48,11 +49,40 @@ describe("HU-3.2-01 · inspecciones", () => {
     expect(validarInspeccion({ ...base, fecha: "2026-09-30" }, contexto).fecha).toMatch(/firma/);
   });
 
+  it("la evaluación mensual pide el mes que se evalúa", () => {
+    expect(validarInspeccion({ ...base, reporte: "" }, contexto).reporte).toMatch(/mes/);
+  });
+
   it("la evaluación final necesita el informe final y el FO-PB-509-A", () => {
     expect(validarInspeccion({ ...base, obligacion: "FINAL" }, contexto).obligacion).toMatch(/informe final/);
-    const conInforme = { ...contexto, tieneInformeFinal: true };
+    const conInforme = { ...contexto, finalLista: true };
     expect(validarInspeccion({ ...base, obligacion: "FINAL" }, conInforme).formato).toMatch(/FO-PB-509-A/);
     expect(validarInspeccion({ ...base, obligacion: "FINAL", formato: archivo("fo.pdf") }, conInforme)).toEqual({});
+  });
+});
+
+describe("HU-3.2-01 · qué meses se pueden evaluar", () => {
+  const mes = (id, periodo) => ({ id, tipo: "PERIODICO", periodo, tipoTexto: "Reporte periódico" });
+  const final = { id: 9, tipo: "FINAL", periodo: "", tipoTexto: "Informe final de actividades" };
+
+  it("nombra el mes como lo ve el área técnica", () => {
+    expect(mesTitulo("2026-12")).toBe("Diciembre 2026");
+  });
+
+  it("solo ofrece los meses que envió la persona y que faltan por evaluar, en orden", () => {
+    const o = opcionesDeEvaluacion({
+      reportes: [mes(2, "2027-01"), mes(1, "2026-12"), mes(3, "2027-02")],
+      inspecciones: [{ reporte: 3 }],
+    });
+    expect(o.pendientes).toEqual([{ id: 1, texto: "Diciembre 2026" }, { id: 2, texto: "Enero 2027" }]);
+  });
+
+  it("la final se habilita con el informe final y todos los meses evaluados", () => {
+    expect(opcionesDeEvaluacion({ reportes: [mes(1, "2026-12")], inspecciones: [{ reporte: 1 }] }).motivoFinal).toMatch(/informe final/);
+    const faltaUno = opcionesDeEvaluacion({ reportes: [mes(1, "2026-12"), mes(2, "2027-01"), final], inspecciones: [{ reporte: 1 }] });
+    expect([faltaUno.finalLista, faltaUno.motivoFinal]).toEqual([false, "Antes evalúa: Enero 2027."]);
+    const lista = opcionesDeEvaluacion({ reportes: [mes(1, "2026-12"), final], inspecciones: [{ reporte: 1 }] });
+    expect(lista.finalLista).toBe(true);
   });
 });
 

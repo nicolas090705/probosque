@@ -108,6 +108,10 @@ class Ministracion(models.Model):
     comprobante = models.FileField(upload_to='pagos/%Y/', blank=True)  # copia del cheque o comprobante (PDF)
     # HU-4.1-04: la Ventanilla avisó a la persona beneficiaria
     notificada_el = models.DateField(null=True, blank=True)
+    # La persona beneficiaria confirma desde su cuenta si le llegó el pago (None = todavía no contesta)
+    recibida = models.BooleanField(null=True, blank=True)
+    recibida_el = models.DateField(null=True, blank=True)
+    nota_recepcion = models.TextField(blank=True)  # qué pasó, si contestó que no
     # Plantaciones: el cheque es excepcional; lleva la causa y el visto bueno de la Dirección (RO PS 7.1)
     justificacion_cheque = models.TextField(blank=True)
     visto_bueno_cheque = models.FileField(upload_to='pagos/vistos-buenos/%Y/', blank=True)
@@ -164,6 +168,33 @@ class Ministracion(models.Model):
             # La segunda (30%) se paga al concluir las actividades, con el Informe Final de Actividades revisado
             motivos.append('La última ministración necesita la evaluación final que cumple (HU-3.2-01, FO-PB-509-A).')
         return motivos
+
+    # ---- Confirmación de la persona beneficiaria ----
+
+    def confirmar_recepcion(self, recibida, nota=''):
+        """La persona dice si recibió el pago. Un "no" se puede corregir a "sí" cuando le llegue; un "sí" ya no cambia.
+        Lo deja en el historial y, al recibir la última ministración, anota que recibió todo su apoyo."""
+        if self.estado != self.Estado.PAGADA:
+            raise ValidationError('Todavía no hay un pago registrado de esta ministración.')
+        if self.recibida:
+            raise ValidationError('Ya confirmaste que recibiste este pago.')
+        nota = (nota or '').strip()
+        if not recibida and not nota:
+            raise ValidationError({'nota': 'Cuéntanos qué pasó para que Finanzas lo revise.'})
+        self.recibida, self.recibida_el = recibida, timezone.localdate()
+        self.nota_recepcion = '' if recibida else nota
+        self.save(update_fields=['recibida', 'recibida_el', 'nota_recepcion'])
+        cual = f'la ministración {self.numero} de {self.de_total} (${self.importe:,.2f})'
+        if not recibida:
+            self.solicitud.anotar(f'La persona beneficiaria informó que NO ha recibido {cual}: {nota}', evento='PAGO_NO_RECIBIDO')
+            return
+        self.solicitud.anotar(f'La persona beneficiaria confirmó que recibió {cual}.', evento='PAGO_RECIBIDO')
+        # Una segunda ministración ajustada a $0 (Plantaciones con 70% ejecutado) no se paga: no queda pendiente
+        if not self.solicitud.ministraciones.exclude(recibida=True).exclude(monto=0).exists():
+            recibidas = self.solicitud.ministraciones.filter(recibida=True)
+            total = recibidas.aggregate(t=Sum('importe'))['t']
+            self.solicitud.anotar(f'La persona beneficiaria recibió todo su apoyo: ${total:,.2f} en {recibidas.count()} '
+                                  'ministración(es).', evento='APOYO_RECIBIDO_COMPLETO')
 
     # ---- HU-4.1-03 ----
 
@@ -352,12 +383,16 @@ def asignar_esquema(solicitud, clave):
 # ---------- HU-4.1-02 · Soportes de la solicitud de cheque ----------
 
 class SoporteMinistracion(models.Model):
-    """Documentación comprobatoria que integra el Área Responsable del Programa (RO RHF 10.1 l y o) para tramitar el pago.
-    El contrato firmado y el estado de cuenta ya están en el expediente (HU-2.8-01 y HU-2.9-01): no se repiten.
-    Por definir: la lista oficial de soportes; por ahora se piden la solicitud de cheque y el recibo."""
+    """Documentación comprobatoria que integra el Área Responsable del Programa para tramitar el pago (ver
+    soportes_requeridos). Lo que ya está en el expediente no se repite: contrato firmado (HU-2.8-01), estado de
+    cuenta (HU-2.9-01), identificación oficial (HU-1.2-01) y dictámenes (HU-2.3/2.4)."""
 
     class Tipo(models.TextChoices):
         SOLICITUD_CHEQUE = 'SOLICITUD_CHEQUE', 'Solicitud de cheque o de transferencia'
+        # RO MFS 10.1.1 k, RHF 10.1 l y o, PS 10.1 k y n, CC 10.1 XI y XIII, PSAH 10.1 VIII
+        OFICIO_DELEGACION = 'OFICIO_DELEGACION', 'Oficio de solicitud de pago de la Delegación Regional Forestal'
+        # Opcional: ninguna RO lo pide antes del pago. En PEG el acuse de recibo del depósito se recaba DESPUÉS
+        # (RO PEG 10.1 XV); se conserva para las solicitudes que ya lo tienen
         RECIBO = 'RECIBO', 'Recibo firmado por la persona beneficiaria'
         ENTREGABLE = 'ENTREGABLE', 'Entregable de la ministración'
         # RO MFS 10.1.1 l): los núcleos agrarios entregan además el contrato con su prestador de servicios técnicos
@@ -379,17 +414,40 @@ class SoporteMinistracion(models.Model):
             raise ValidationError('La solicitud de cheque ya se turnó a Finanzas: ya no se le agregan soportes.')
         if self.archivo and not self.archivo.name.lower().endswith(FORMATOS_SOPORTE):
             raise ValidationError({'archivo': 'Los soportes deben ser PDF, JPG o PNG.'})
+        if (self.tipo == self.Tipo.OFICIO_DELEGACION and self.ministracion_id and SoporteMinistracion.objects
+                .filter(ministracion_id=self.ministracion_id, tipo=self.tipo).exclude(pk=self.pk).exists()):
+            raise ValidationError({'tipo': 'La Delegación ya emitió el oficio de solicitud de pago de esta ministración.'})
+        if (self.tipo != self.Tipo.OTRO and self.ministracion_id and SoporteMinistracion.objects
+                .filter(ministracion_id=self.ministracion_id, tipo=self.tipo).exclude(pk=self.pk).exists()):
+            raise ValidationError({'tipo': f'Esta ministración ya tiene: {self.get_tipo_display().lower()}. Se sube una sola vez.'})
+        # Plantaciones: los documentos de la segunda ministración llevan el monto que corresponde a lo ejecutado, así
+        # que se generan después de la verificación final en campo (RO PS 7.2 y 10.1 m y n)
+        if (self.tipo in (self.Tipo.OFICIO_DELEGACION, self.Tipo.SOLICITUD_CHEQUE) and self.ministracion_id
+                and self.ministracion.es_ultima and self.ministracion.numero > 1
+                and self.ministracion.solicitud.convocatoria.programa.clave == PROGRAMA_PS):
+            motivos = motivos_segunda_ps(self.ministracion)
+            if motivos:
+                raise ValidationError(motivos)
 
 
 def soportes_requeridos(ministracion):
-    """Tipos de soporte que pide cada ministración. En MFS:
+    """Tipos de soporte que pide cada ministración:
+      · todas: la solicitud de cheque o de transferencia que genera el Área Responsable del Programa;
+      · todas menos PEG: el oficio de solicitud de pago de la Delegación Regional, porque la solicitud del recurso
+        se genera "posterior a la recepción del oficio de solicitud de pago de la Delegación Regional" (RO MFS
+        10.1.1 k, RHF 10.1 l y o, PS 10.1 k y n, CC 10.1 XI y XIII; PSAH 10.1 VIII lo llama "Oficio de solicitud").
+        En PEG la solicitud se genera tras la evaluación interna de participación (RO PEG 10.1 XIII), que ya
+        revisa motivos_guardabosques().
+    En MFS además:
       · la primera, si es núcleo agrario, el contrato de prestación de servicios técnicos firmado y sellado
         (RO MFS 10.1.1 l: el recurso se entrega "una vez que cuente con el Contrato de Adhesión y en su caso el
         contrato de Prestación de Servicios Técnicos ... (en caso de núcleos agrarios)");
       · la segunda, su entregable: la bitácora para autorizar el Programa de Manejo (ETF) o la solicitud de
         auditoría (FSC), RO MFS 7.2 y 10.1.1 m)."""
-    tipos = [SoporteMinistracion.Tipo.SOLICITUD_CHEQUE, SoporteMinistracion.Tipo.RECIBO]
+    tipos = [SoporteMinistracion.Tipo.SOLICITUD_CHEQUE]
     solicitud = ministracion.solicitud
+    if solicitud.convocatoria.programa.clave != PROGRAMA_PEG:
+        tipos.append(SoporteMinistracion.Tipo.OFICIO_DELEGACION)
     if solicitud.convocatoria.programa.clave == PROGRAMA_MFS:
         if ministracion.numero == 1 and solicitud.tipo_persona == 'Núcleo Agrario':
             tipos.append(SoporteMinistracion.Tipo.CONTRATO_SERVICIOS)

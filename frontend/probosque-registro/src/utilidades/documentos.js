@@ -2,6 +2,7 @@ import { nombrePrograma } from "../datos/catalogos";
 import { clausulasDe, clausulasDePrograma } from "../datos/clausulasContrato";
 import { campoVisible, formatearRespuesta, formularioDePrograma } from "../datos/camposFormulario";
 import { etiquetaCorta } from "./nombresDocumentos";
+import { VOTO } from "./listados";
 import { apoyoDe, fechaLarga, pesos } from "./reglas";
 
 // Documentos oficiales que genera el sistema: el acuse de recepción, el dictamen jurídico y el contrato.
@@ -31,6 +32,15 @@ export function segundaPersonaDe(r) {
 // "9 de diciembre de 2026, 10:35" para el sello de una firma electrónica
 const fechaHoraLarga = (iso) =>
   new Date(iso).toLocaleString("es-MX", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+// Firma electrónica del rol que genera el documento: { texto, sello }. "cuando" es la fecha y hora de la firma
+// (ISO); si solo trae la fecha (AAAA-MM-DD, como las que guarda Django en un DateField) el sello lleva solo el día,
+// para no inventar una hora (y para que la medianoche UTC no se vuelva el día anterior en México).
+const momentoDe = (cuando) => (/^\d{4}-\d{2}-\d{2}$/.test(cuando) ? fechaLarga(cuando) : fechaHoraLarga(cuando));
+export function firmaElectronica(texto, cuando, detalle = "") {
+  const momento = momentoDe(cuando || new Date().toISOString());
+  return { texto, sello: `Firmado electrónicamente\n${momento}${detalle ? `\n${detalle}` : ""}` };
+}
 
 // Una firma puede ser solo el texto bajo el renglón ("Persona beneficiaria") o, si ya se firmó,
 // { texto, sello }: el sello va sobre el renglón ("Firmado electrónicamente · fecha y hora")
@@ -121,9 +131,12 @@ export function acuseDe({ solicitud, convocatoria, campos }) {
             "(45 días hábiles contados desde la recepción). Después la solicitud pasa al Comité, que aprueba " +
             "los listados según la suficiencia presupuestal.",
           "Consulta el avance en el portal, en “Mis solicitudes”, con este folio.",
+          `Si el Comité aprueba tu solicitud, crearás tu cuenta con estos datos: el folio ${solicitud.folio}, el correo ` +
+            `${r.correo ?? "que registraste"} y una contraseña de al menos 8 caracteres que tú eliges.`,
         ],
       },
     ],
+    firmas: [firmaElectronica(`Ventanilla · Delegación Regional Forestal ${r.delegacion ?? ""}`.trim(), solicitud.registradaEl)],
     pie: "Este acuse comprueba la recepción de la solicitud y sus documentos; no implica la aprobación del apoyo.",
   };
 }
@@ -152,12 +165,14 @@ export function registroDatosDe({ solicitud, convocatoria, campos, firmadoEl = n
     const titulo = campo.seccion ?? "Datos de la solicitud";
     let seccion = secciones.find((x) => x.titulo === titulo);
     if (!seccion) secciones.push((seccion = { titulo, filas: [] }));
-    seccion.filas.push([etiquetaCorta(campo.etiqueta) || campo.id, texto]);
+    // Los nombres se repiten (solicitante, secretario, segunda persona): se dice de quién es cada uno
+    const deQuien = campo.ancho === "tercio" && campo.subseccion ? `${campo.subseccion} · ` : "";
+    seccion.filas.push([`${deQuien}${etiquetaCorta(campo.etiqueta) || campo.id}`, texto]);
   }
   const delegacion = r.delegacion ? `Delegación Regional Forestal ${r.delegacion}` : "Delegación Regional Forestal";
   return {
     archivo: `Registro de datos_${solicitud.folio}.pdf`,
-    titulo: "Registro de datos de la solicitud",
+    titulo: "Copia de la solicitud",
     subtitulo: `${formato} · ${convocatoria ? nombrePrograma(convocatoria.programa) : ""}`,
     folio: solicitud.folio,
     fecha: fechaLarga(solicitud.registradaEl),
@@ -175,7 +190,7 @@ export function registroDatosDe({ solicitud, convocatoria, campos, firmadoEl = n
     ],
     firmas: [
       "Persona solicitante",
-      { texto: `Ventanilla · ${delegacion}`, sello: `Firmado electrónicamente\n${fechaHoraLarga(firmadoEl)}` },
+      firmaElectronica(`Ventanilla · ${delegacion}`, firmadoEl),
     ],
     pie:
       "Constancia de los datos y documentos registrados en la solicitud. La Ventanilla da fe de su recepción; " +
@@ -228,6 +243,13 @@ export function obligacionesDe(programa) {
   ];
 }
 
+// Los compromisos tal como están en el contrato: los de las cláusulas con numerales de las RO o los generales
+export function compromisosDelContrato(programa) {
+  const propias = ["restauracion", "plantaciones"].includes(programa) ? clausulasDePrograma(programa) : null;
+  if (!propias) return obligacionesDe(programa);
+  return propias.obligaciones.map(([, texto]) => `${texto[0].toUpperCase()}${texto.slice(1)}`);
+}
+
 // Plantilla automatizada: se llena con los datos del beneficiario, el monto aprobado por el Comité y lo que
 // dicen las Reglas de Operación del programa.
 //   resultado: fila aprobada del listado definitivo ({ folioProyecto, monto, ejercicio })
@@ -268,12 +290,16 @@ export function contratoDe({ solicitud, convocatoria, resultado, contrato, conVa
     ejercicio: resultado.ejercicio,
   });
 
+  const firmantePROBOSQUE = reglasRhf ? reglasRhf.firmas.at(-1) : "PROBOSQUE · Comité de Admisión y Seguimiento";
+
   return {
     archivo: `Contrato_${contrato.numero}.pdf`,
     titulo: "Contrato de adhesión",
     subtitulo: `Programa ${programa} · Ejercicio fiscal ${resultado.ejercicio}`,
     folio: contrato.numero,
     fecha: fechaLarga(contrato.generadoEl),
+    // No se dibuja: Django los repite en el correo con el que se envía el contrato
+    compromisos: compromisosDelContrato(claveProg),
     secciones: [
       {
         titulo: "Contrato",
@@ -326,15 +352,20 @@ export function contratoDe({ solicitud, convocatoria, resultado, contrato, conVa
     firmas: [
       "Persona beneficiaria",
       ...(segunda ? [`Segunda persona beneficiaria · ${segunda}`] : []),
-      // Restauración firma en papel con sus propios firmantes (RO RHF); los demás, el Comité al generarlo
-      reglasRhf
-        ? reglasRhf.firmas.at(-1)
+      // HU-2.7-01: la Unidad Jurídica lo elabora y lo valida con la plantilla. Mientras no lo valida, firma como
+      // quien lo elaboró (el proyecto que descarga en su pantalla también va firmado)
+      ...(contrato.validadoEl
+        ? [firmaElectronica("Unidad Jurídica · elaboró y validó", contrato.validadoEl)]
         : firmaComite
-          ? { texto: "PROBOSQUE · Comité de Admisión y Seguimiento", sello: `Firmado electrónicamente\n${fechaHoraLarga(firmaComite)}` }
-          : "PROBOSQUE · Comité de Admisión y Seguimiento",
+          ? [] // ya lo firma PROBOSQUE al enviarlo
+          : [firmaElectronica("Unidad Jurídica · elaboró (proyecto sin validar)", contrato.generadoEl)]),
+      // Al generarlo para enviarlo, firma PROBOSQUE: el Comité o, en Restauración, su propio firmante (RO RHF).
+      // La persona beneficiaria firma después (en línea o, en Restauración, en papel en la Delegación).
+      firmaComite ? firmaElectronica(firmantePROBOSQUE, firmaComite) : firmantePROBOSQUE,
     ],
-    pie: firmaComite && !reglasRhf
-      ? "Contrato firmado electrónicamente por el Comité de Admisión y Seguimiento. Adquiere validez con la firma de la persona beneficiaria."
+    pie: firmaComite
+      ? `Contrato firmado electrónicamente por ${reglasRhf ? "PROBOSQUE" : "el Comité de Admisión y Seguimiento"}. ` +
+        "Adquiere validez con la firma de la persona beneficiaria."
       : "Contrato generado con la plantilla automatizada del sistema. Adquiere validez con las firmas de formalización.",
   };
 }
@@ -410,7 +441,7 @@ export function valePlantaDe({ solicitud, convocatoria, vale, concepto, plazo })
         ],
       },
     ],
-    firmas: ["Responsable de entrega de planta", "Persona beneficiaria"],
+    firmas: [firmaElectronica("Responsable de entrega de planta", vale.emitidoEl), "Persona beneficiaria"],
     pie: "Vale emitido conforme a las Reglas de Operación vigentes del programa.",
   };
 }
@@ -453,7 +484,7 @@ export function dictamenDe({ solicitud, convocatoria, campos, dictamen, tablas =
         ],
       },
     ],
-    firmas: ["Unidad Jurídica, de Igualdad de Género y Erradicación de la Violencia"],
+    firmas: [firmaElectronica("Unidad Jurídica, de Igualdad de Género y Erradicación de la Violencia", dictamen.fecha)],
     pie: "Dictamen emitido conforme a las Reglas de Operación y la Convocatoria vigentes del programa.",
   };
 }
@@ -525,7 +556,7 @@ export function diagnosticoTecnicoDe({ solicitud, convocatoria, diagnostico, gui
         : []),
       ...seccionesDeTablas(guia?.listas, diagnostico.respuestas),
       {
-        titulo: "Resultado de campo",
+        titulo: "Dictamen técnico",
         filas: [
           ["Resultado", factible ? "FACTIBLE" : "NO FACTIBLE"],
           ...(diagnostico.coincidencia != null ? [["Coincidencia con lo declarado", `${diagnostico.coincidencia}% del polígono`]] : []),
@@ -542,7 +573,13 @@ export function diagnosticoTecnicoDe({ solicitud, convocatoria, diagnostico, gui
         ],
       },
     ],
-    firmas: ["Personal técnico de la Delegación Regional Forestal", "Persona solicitante o representante"],
+    firmas: [
+      firmaElectronica(
+        [diagnostico.tecnico, "Personal técnico de la Delegación Regional Forestal"].filter(Boolean).join("\n"),
+        diagnostico.registrado_el
+      ),
+      "Persona solicitante o representante",
+    ],
     pie: `Diagnóstico elaborado conforme a las Reglas de Operación vigentes de ${nombrePrograma(convocatoria?.programa ?? solicitud.programa)}.`,
   };
 }
@@ -587,7 +624,7 @@ export function dictamenTecnicoRhfDe({ solicitud, convocatoria, dictamen, tablas
         ],
       },
     ],
-    firmas: ["Área Técnica del Programa"],
+    firmas: [firmaElectronica("Área Técnica del Programa", dictamen.fecha)],
     pie: `Dictamen emitido conforme a las Reglas de Operación vigentes de ${nombrePrograma(convocatoria?.programa ?? solicitud.programa)}.`,
   };
 }
@@ -615,7 +652,7 @@ const filasCuenta = (cuenta) =>
     : [["Cuenta bancaria", "Sin datos bancarios: pago con cheque"]];
 
 // Solicitud de cheque o de transferencia: la firma el Área Responsable del Programa y la turna a Finanzas (RO RHF 10.1 l y o)
-export function solicitudChequeDe({ ministracion: m, solicitud, convocatoria, cuenta, nombre, hoy }) {
+export function solicitudChequeDe({ ministracion: m, solicitud, convocatoria, cuenta, nombre, hoy, firmadoEl }) {
   return {
     archivo: `Solicitud_cheque_${m.folioProyecto}_M${m.numero}.pdf`,
     titulo: "Solicitud de cheque o de transferencia",
@@ -635,13 +672,52 @@ export function solicitudChequeDe({ ministracion: m, solicitud, convocatoria, cu
         ],
       },
     ],
-    firmas: ["Área Responsable del Programa", "Visto bueno de la Instancia Ejecutora"],
+    firmas: [firmaElectronica("Área Responsable del Programa", firmadoEl), "Visto bueno de la Instancia Ejecutora"],
+    pie: "Documento generado por el sistema con los datos del expediente.",
+  };
+}
+
+// Numeral de las RO que pide el oficio de la Delegación: [primera ministración, siguientes]
+const NUMERAL_OFICIO = {
+  "manejo-forestal": ["10.1.1 inciso k)", "10.1.1 incisos k) y m)"],
+  restauracion: ["10.1 inciso l)", "10.1 inciso o)"],
+  plantaciones: ["10.1 inciso k)", "10.1 inciso n)"],
+  "capturando-carbono": ["10.1 fracción XI", "10.1 fracción XIII"],
+  "servicios-ambientales": ["10.1 fracción VIII", "10.1 fracción VIII"],
+};
+
+// Oficio de solicitud de pago: lo emite la Delegación Regional Forestal y con él el Área Responsable del Programa
+// genera la solicitud de cheque (todas las RO menos Guardabosques). Lo firma la Delegación que lo genera.
+export function oficioSolicitudPagoDe({ ministracion: m, solicitud, convocatoria, nombre, delegacion, numeroOficio, hoy, firmadoEl }) {
+  const programa = convocatoria?.programa ?? solicitud?.programa ?? "";
+  const numeral = (NUMERAL_OFICIO[programa] ?? ["10.1", "10.1"])[m.numero > 1 ? 1 : 0];
+  return {
+    archivo: `Oficio_pago_${m.folioProyecto}_M${m.numero}.pdf`,
+    titulo: "Oficio de solicitud de pago",
+    subtitulo: `Delegación Regional Forestal ${delegacion} · Área Responsable del Programa`,
+    folio: numeroOficio,
+    fecha: fechaLarga(hoy),
+    secciones: [
+      { titulo: "Ministración", filas: filasMinistracion(m, solicitud, convocatoria) },
+      { titulo: "Persona beneficiaria", filas: filas([["Nombre", nombre], ["Delegación Regional", delegacion]]) },
+      {
+        titulo: "Solicitud",
+        parrafos: [
+          `Con fundamento en el numeral ${numeral} de las Reglas de Operación del programa ` +
+            `${nombrePrograma(programa)}, la Delegación Regional Forestal ${delegacion} solicita al Área Responsable ` +
+            `del Programa gestionar el pago de la ministración ${m.numero} de ${m.deTotal} por ${pesos(m.monto)} a ` +
+            `favor de ${nombre} (folio de proyecto ${m.folioProyecto}), que cuenta con su Contrato de Adhesión ` +
+            "debidamente firmado.",
+        ],
+      },
+    ],
+    firmas: [firmaElectronica(`Delegación Regional Forestal ${delegacion}`, firmadoEl)],
     pie: "Documento generado por el sistema con los datos del expediente.",
   };
 }
 
 // Recibo de la ministración: lo firma la persona beneficiaria al recibir el apoyo
-export function reciboMinistracionDe({ ministracion: m, solicitud, convocatoria, nombre, hoy }) {
+export function reciboMinistracionDe({ ministracion: m, solicitud, convocatoria, nombre, hoy, firmadoEl }) {
   return {
     archivo: `Recibo_${m.folioProyecto}_M${m.numero}.pdf`,
     titulo: "Recibo de apoyo",
@@ -659,14 +735,15 @@ export function reciboMinistracionDe({ ministracion: m, solicitud, convocatoria,
         ],
       },
     ],
-    firmas: [nombre || "Persona beneficiaria"],
-    pie: "Recibo generado por el sistema; se firma al recibir el pago.",
+    // La persona firma de recibido al cobrar; el Área Responsable firma como quien elaboró el recibo
+    firmas: [nombre || "Persona beneficiaria", firmaElectronica("Área Responsable del Programa · elaboró", firmadoEl)],
+    pie: "Recibo generado por el sistema; la persona beneficiaria lo firma al recibir el pago.",
   };
 }
 
 // Formato simple del reporte de cumplimiento (HU-3.1-01): la persona beneficiaria llena unos cuantos campos
 // en la pantalla y el sistema arma el PDF. Ya no necesita descargar, llenar y escanear un formato.
-export function reporteCumplimientoDe({ solicitud, tipo, periodoTexto, actividades, recorridos, superficie, incidencias, hoy }) {
+export function reporteCumplimientoDe({ solicitud, tipo, periodoTexto, actividades, recorridos, superficie, incidencias, hoy, firmadoEl }) {
   const final = tipo === "FINAL";
   // RO RHF 10.1 t: en Restauración el informe final es el aviso de que se terminaron las actividades
   const avisoRhf = final && solicitud?.programa === "restauracion";
@@ -701,7 +778,7 @@ export function reporteCumplimientoDe({ solicitud, tipo, periodoTexto, actividad
         ? [{ titulo: "Incidencias o problemas encontrados", parrafos: [incidencias] }]
         : []),
     ],
-    firmas: [nombre || "Persona beneficiaria"],
+    firmas: [firmaElectronica(nombre || "Persona beneficiaria", firmadoEl)],
     pie: "Reporte generado por el sistema con lo que capturó la persona beneficiaria. Las fotos van como soportes.",
   };
 }
@@ -756,7 +833,14 @@ export function actaVerificacionDe({ solicitud, convocatoria, fila, verificacion
         ]),
       },
     ],
-    firmas: [`${verificacion.firmante}\n${verificacion.cargo}`, "Persona beneficiaria"],
+    firmas: [
+      firmaElectronica(
+        `${verificacion.firmante}\n${verificacion.cargo}`,
+        verificacion.firmadaEl || verificacion.fecha,
+        verificacion.sello ? `Sello ${verificacion.sello.slice(0, 16)}…` : ""
+      ),
+      "Persona beneficiaria",
+    ],
     pie: "El sello digital garantiza que el contenido del acta no cambió después de firmarse.",
   };
 }
@@ -787,13 +871,13 @@ export function constanciaCierreDe({ solicitud, convocatoria, fila, cierre, expe
         lista: expediente.map((p) => `${p.etapa} · ${p.documento}: ${p.detalle}${p.listo ? "" : " (pendiente)"}`),
       },
     ],
-    firmas: ["Instancia Ejecutora del programa"],
+    firmas: [firmaElectronica("Instancia Ejecutora del programa", cierre.cerradoEl)],
     pie: "Constancia emitida al concluir el expediente conforme a las Reglas de Operación vigentes del programa.",
   };
 }
 
 // HU-5.1-01 · Informe estadístico de cumplimiento por programa y ejercicio fiscal (filas de /api/cierres/informe/)
-export function informeCierreDe(filasInforme, hoy) {
+export function informeCierreDe(filasInforme, hoy, firmadoEl) {
   return {
     archivo: `Informe_cumplimiento_${hoy}.pdf`,
     titulo: "Informe estadístico de cumplimiento",
@@ -816,7 +900,7 @@ export function informeCierreDe(filasInforme, hoy) {
         ["Cumplimiento", `${f.porcentaje_cumplimiento}% de las personas beneficiarias concluyeron`],
       ],
     })),
-    firmas: ["Instancia Ejecutora"],
+    firmas: [firmaElectronica("Instancia Ejecutora", firmadoEl)],
     pie: "Informe generado con los expedientes registrados en el sistema a la fecha indicada.",
   };
 }
@@ -854,7 +938,139 @@ export function certificadoDe({ solicitud, convocatoria, fila, certificado, firm
         ]),
       },
     ],
-    firmas,
+    firmas: firmas.map((f) =>
+      typeof f === "string" && f.includes("Instancia Ejecutora") ? firmaElectronica(f, certificado.generadoEl) : f
+    ),
     pie: "Este certificado acredita la conclusión del programa. Es válido con las firmas autógrafas o electrónicas de quienes lo emiten.",
+  };
+}
+
+// ---------- HU-2.5-01 · Acta de la sesión del Comité que aprueba el listado (RO 9.4.2) ----------
+// La Secretaría Técnica levanta el acta con los acuerdos y la firman las personas integrantes. El sistema la arma
+// con la sesión que guardó Django al aprobar (Listado.sesion) y la foto del listado definitivo (Listado.filas).
+//   rechazadas: [{ folio, nombre }] solicitudes no factibles de la convocatoria
+const TIPO_SESION = { ORDINARIA: "Ordinaria", EXTRAORDINARIA: "Extraordinaria" };
+const MODALIDAD_SESION = { PRESENCIAL: "Presencial", VIRTUAL: "A distancia (plataforma digital)" };
+
+const cargoCorto = (cargo) => {
+  const [puesto, detalle] = cargo.split(" · ");
+  return puesto === "Vocal" || puesto === "Invitado" ? `${puesto}: ${detalle}` : puesto;
+};
+
+export function actaSesionComiteDe({ convocatoria, listado, rechazadas = [] }) {
+  const s = listado.sesion;
+  const programa = nombrePrograma(convocatoria.programa);
+  const ejercicio = convocatoria.fechaApertura?.slice(0, 4) ?? s.fecha.slice(0, 4);
+  const aprobadas = (listado.filas ?? []).filter((f) => f.resultado === "APROBADA");
+  const espera = (listado.filas ?? []).filter((f) => f.resultado === "ESPERA");
+  const quien = (a) => `${a.nombre}${a.suplente ? " (suplente)" : ""}`;
+  const secretaria = s.asistentes.find((a) => a.clave === "SECRETARIA");
+  const presidencia = s.asistentes.find((a) => a.clave === "PRESIDENCIA");
+  const conVoto = s.asistentes.filter((a) => a.calidad === "VOZ_Y_VOTO" && !["SECRETARIA", "PRESIDENCIA"].includes(a.clave));
+  const soloVoz = s.asistentes.filter((a) => a.calidad !== "VOZ_Y_VOTO");
+  // Levanta el acta la Secretaría Técnica; en Guardabosques puede sesionar sin ella (RO PEG 9.4.2, "y/o")
+  const levanta = secretaria ?? presidencia;
+
+  return {
+    archivo: `Acta_sesion_Comite_${convocatoria.programa}_${ejercicio}_${convocatoria.id}.pdf`,
+    titulo: "Acta de sesión del Comité",
+    subtitulo: s.organo,
+    folio: s.numero,
+    fecha: fechaLarga(s.fecha),
+    secciones: [
+      {
+        titulo: "Datos de la sesión",
+        filas: filas([
+          ["Sesión", s.numero],
+          ["Tipo", TIPO_SESION[s.tipo]],
+          ["Fecha y hora", `${fechaLarga(s.fecha)}, ${s.hora} h`],
+          ["Modalidad", MODALIDAD_SESION[s.modalidad]],
+          [s.modalidad === "VIRTUAL" ? "Plataforma" : "Lugar", s.lugar],
+          ["Convocada el", fechaLarga(s.convocada_el)],
+          ["Programa", `${programa} · Ejercicio fiscal ${ejercicio}`],
+          ["Fundamento", s.numeral],
+        ]),
+      },
+      {
+        titulo: "Lista de asistencia",
+        filas: s.asistentes.map((a) => [cargoCorto(a.cargo), `${quien(a)} · ${a.calidad === "VOZ_Y_VOTO" ? "voz y voto" : "solo voz"}${a.voto ? ` · votó: ${VOTO[a.voto].toLowerCase()}` : ""}`]),
+        lista: (s.otros ?? []).map((o) => `Asiste también: ${o.nombre}${o.cargo ? `, ${o.cargo}` : ""}`),
+      },
+      {
+        titulo: "Declaración de quórum",
+        parrafos: [
+          `Siendo las ${s.hora} horas del ${fechaLarga(s.fecha)}, con la asistencia de ${s.quorum.presentes} de las ` +
+            `${s.quorum.base} personas integrantes del Comité (se requieren ${s.quorum.requerido}, la mitad más uno), ` +
+            "se declara la existencia de quórum legal y se instala la sesión, conforme al numeral 9.4.2 de las " +
+            "Reglas de Operación del programa.",
+        ],
+      },
+      {
+        titulo: "Orden del día",
+        lista: [
+          "Lista de asistencia y declaración de quórum.",
+          "Presentación del listado preliminar de solicitudes factibles, con los dictámenes técnico y jurídico.",
+          "Revisión de la suficiencia presupuestal del programa.",
+          "Aprobación de la lista de personas beneficiarias, la lista de espera y la lista de solicitudes no factibles.",
+          "Autorización para dar a conocer los resultados.",
+          "Clausura de la sesión.",
+        ],
+      },
+      ...(s.votacion
+        ? [{
+            titulo: "Votación del listado",
+            filas: [
+              ["A favor", String(s.votacion.A_FAVOR)],
+              ["En contra", String(s.votacion.EN_CONTRA)],
+              ["Abstenciones", String(s.votacion.ABSTENCION)],
+              ["Resultado", s.votacion.voto_de_calidad ? "Aprobado por voto de calidad de la Presidencia" : "Aprobado por mayoría de votos"],
+            ],
+          }]
+        : []),
+      {
+        titulo: "Acuerdos",
+        parrafos: [
+          `PRIMERO. Se aprueba la lista de personas beneficiarias del programa ${programa} con ${aprobadas.length} ` +
+            `solicitud(es), por un monto comprometido de ${pesos(listado.comprometido ?? 0)}, con un techo ` +
+            `presupuestal de ${pesos(Number(listado.techo) || 0)} y un disponible de ${pesos(listado.disponible ?? 0)}. ` +
+            "A cada solicitud aprobada se le asigna su folio de proyecto.",
+          `SEGUNDO. Se aprueba la lista de espera con ${espera.length} solicitud(es) factible(s) sin suficiencia ` +
+            "presupuestal, que podrán recibir el apoyo si se liberan recursos o por sustitución.",
+          `TERCERO. Se toma conocimiento de ${rechazadas.length} solicitud(es) no factible(s) por dictamen desfavorable.`,
+          "CUARTO. Se autoriza dar a conocer los resultados en las Delegaciones Regionales Forestales y en la página " +
+            "https://probosque.edomex.gob.mx, sin datos personales, y notificar a cada persona en su portal.",
+        ],
+      },
+      {
+        titulo: "Lista de personas beneficiarias",
+        filas: aprobadas.length
+          ? aprobadas.map((f) => [f.folioProyecto || f.folio, `${f.folio} · ${f.nombre} · ${pesos(f.monto)}`])
+          : [["Ninguna", "El techo presupuestal no alcanzó para ninguna solicitud."]],
+      },
+      ...(espera.length
+        ? [{ titulo: "Lista de espera", lista: espera.map((f, i) => `${i + 1}. ${f.folio} · ${f.nombre} · ${pesos(f.monto)}`) }]
+        : []),
+      ...(rechazadas.length
+        ? [{ titulo: "Solicitudes no factibles", lista: rechazadas.map((r) => `${r.folio} · ${r.nombre}`) }]
+        : []),
+      {
+        titulo: "Clausura",
+        parrafos: [
+          "No habiendo otro asunto que tratar, se da por concluida la sesión. La Secretaría Técnica levanta la " +
+            "presente acta, que previa aprobación firman las personas integrantes del Comité que asistieron.",
+        ],
+      },
+    ],
+    firmas: [
+      // Quien levanta el acta la firma al aprobarse el listado; las demás personas, cuando se registra su firma
+      ...(levanta ? [firmaElectronica(`${quien(levanta)}\n${cargoCorto(levanta.cargo)}`, levanta.firmada_el || listado.aprobadoEl)] : []),
+      ...[presidencia, ...conVoto, ...soloVoz]
+        .filter((a) => a && a !== levanta)
+        .map((a) => {
+          const texto = `${quien(a)}\n${cargoCorto(a.cargo)}`;
+          return a.firmada_el ? firmaElectronica(texto, a.firmada_el) : texto;
+        }),
+    ],
+    pie: `Acta de la sesión del ${s.organo}. Constancia de la aprobación del listado definitivo (HU-2.5-01).`,
   };
 }

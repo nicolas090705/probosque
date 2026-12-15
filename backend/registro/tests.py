@@ -71,12 +71,12 @@ class ApiRegistroTests(APITestCase):
         shutil.rmtree(MEDIA_PRUEBAS, ignore_errors=True)
         super().tearDownClass()
 
-    def publicar_convocatoria(self):
+    def publicar_convocatoria(self, programa='guardabosques', apertura=-1, clausura=30):
         hoy = timezone.localdate()
         return self.client.post('/api/convocatorias/', {
-            'programa': 'guardabosques',
-            'fecha_apertura': (hoy - timedelta(days=1)).isoformat(),
-            'fecha_clausura': (hoy + timedelta(days=30)).isoformat(),
+            'programa': programa,
+            'fecha_apertura': (hoy + timedelta(days=apertura)).isoformat(),
+            'fecha_clausura': (hoy + timedelta(days=clausura)).isoformat(),
             'archivo_convocatoria': SimpleUploadedFile(
                 'convocatoria.pdf', b'%PDF-1.4', content_type='application/pdf',
             ),
@@ -101,6 +101,16 @@ class ApiRegistroTests(APITestCase):
         r = self.client.get('/api/convocatorias/?programa=guardabosques')
         self.assertEqual(len(r.data), 1)
         self.assertEqual(self.client.get('/api/convocatorias/?programa=plantaciones').data, [])
+
+    def test_una_sola_convocatoria_vigente_por_programa(self):
+        self.assertEqual(self.publicar_convocatoria().status_code, 201)
+        r = self.publicar_convocatoria()  # mismo programa, periodos encimados
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('Ya hay una convocatoria abierta de Guardabosques', str(r.data))
+        r = self.publicar_convocatoria(apertura=10, clausura=60)  # próxima, pero abre antes de que cierre la vigente
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.publicar_convocatoria(programa='plantaciones').status_code, 201)  # otro programa sí
+        self.assertEqual(self.publicar_convocatoria(apertura=31, clausura=90).status_code, 201)  # la siguiente, sí
 
     def test_publicar_requiere_archivo_de_convocatoria(self):
         hoy = timezone.localdate()
@@ -169,8 +179,12 @@ class ApiRegistroTests(APITestCase):
     )
 
     def nueva_solicitud_api(self):
-        convocatoria_id = self.publicar_convocatoria().data['id']
-        datos = self.datos_solicitud(convocatoria_id)
+        # Una sola convocatoria vigente por programa: si ya se publicó en esta prueba, se reutiliza
+        vigente = Convocatoria.objects.filter(programa__clave='guardabosques').first()
+        convocatoria_id = vigente.id if vigente else self.publicar_convocatoria().data['id']
+        # Una persona no puede aplicar dos veces: cada solicitud de la prueba es de otra
+        n = Solicitud.objects.count() + 1
+        datos = self.datos_solicitud(convocatoria_id, correo=f'prueba{n}@correo.mx', nombres=f'Ejido {n}')
         del datos['ubicacion']  # la ubicación debe salir del polígono
         return self.client.post('/api/solicitudes/', datos, format='json').data['id']
 
@@ -191,6 +205,25 @@ class ApiRegistroTests(APITestCase):
         # 0.007° × 0.006° cerca de Amecameca ≈ 735 m × 665 m ≈ 49 ha (para compararlas con las declaradas)
         self.assertTrue(45 < s['superficie_poligono'] < 52, s['superficie_poligono'])
         self.assertIsNone(self.client.get(f'/api/solicitudes/{self.nueva_solicitud_api()}/').data['superficie_poligono'])
+
+    def test_una_persona_no_aplica_a_dos_convocatorias(self):
+        vigente = self.publicar_convocatoria().data['id']
+        datos = self.datos_solicitud(vigente)
+        self.assertEqual(self.client.post('/api/solicitudes/', datos, format='json').status_code, 201)
+        # Mismo correo con otro nombre, y mismo nombre con otro correo: es la misma persona
+        for cambio in ({'correo': 'PRUEBA@correo.mx', 'nombres': 'Otra'}, {'correo': 'otro@correo.mx'}):
+            r = self.client.post('/api/solicitudes/', {**datos, **cambio}, format='json')
+            self.assertEqual(r.status_code, 400)
+            self.assertIn('no se puede aplicar a dos convocatorias', str(r.data))
+        # En otro programa, con el mismo correo, tampoco
+        hoy = timezone.localdate()
+        otra = Convocatoria.objects.create(programa=Programa.objects.get(clave='capturando-carbono'), texto='Otra',
+                                           fecha_apertura=hoy, fecha_clausura=hoy + timedelta(days=5))
+        r = self.client.post('/api/solicitudes/', {**datos, 'convocatoria': otra.id}, format='json')
+        self.assertIn('no se puede aplicar a dos convocatorias', str(r.data))
+        # Si la primera no fue factible, sí puede volver a intentarlo
+        Solicitud.objects.update(estado=Solicitud.Estado.NO_FACTIBLE)
+        self.assertEqual(self.client.post('/api/solicitudes/', datos, format='json').status_code, 201)
 
     def test_rechaza_archivo_sig_que_no_es_poligono(self):
         r = self.subir_sig(self.nueva_solicitud_api(), 'predio.kml', b'esto no es un kml')
@@ -301,7 +334,7 @@ class ApoyoManejoForestalTests(APITestCase):
         self.assertEqual(r.data['apoyo']['total'], 65000)
         # El monto es de solo lectura: aunque se mande, se ignora
         r = self.client.post('/api/solicitudes/', {
-            **datos, 'apoyo': {'total': 1}, 'datos_programa': {'estudiosTecnicos': ['Maderable'], 'superficiePredio': 300},
+            **datos, 'correo': 'otro@correo.mx', 'nombres': 'Comunidad', 'apoyo': {'total': 1}, 'datos_programa': {'estudiosTecnicos': ['Maderable'], 'superficiePredio': 300},
         }, format='json')
         self.assertEqual(r.data['apoyo']['total'], 165000)
         r = self.client.post('/api/solicitudes/', {

@@ -209,6 +209,8 @@ const reporteDesdeApi = (r) => ({
 const inspeccionDesdeApi = (i) => ({
   id: i.id,
   solicitud: i.solicitud,
+  reporte: i.reporte, // id del reporte evaluado (el mes, el entregable o el informe final)
+  reporteTexto: i.reporte_texto, // "Diciembre 2026"
   modalidad: i.modalidad,
   modalidadTexto: i.modalidad_texto,
   obligacion: i.obligacion,
@@ -267,6 +269,9 @@ const ministracionDesdeApi = (m) => ({
   notificadaEl: m.notificada_el,
   soportes: m.soportes.map((s) => ({ id: s.id, tipo: s.tipo, tipoTexto: s.tipo_texto, url: s.archivo, nombre: nombreDeArchivo(s.archivo) })),
   justificacionCheque: m.justificacion_cheque, // Plantaciones: solo si se pagó con cheque (RO PS 7.1)
+  recibida: m.recibida, // la persona confirmó: true, false o null (todavía no contesta)
+  recibidaEl: m.recibida_el,
+  notaRecepcion: m.nota_recepcion,
   vistoBuenoChequeUrl: m.visto_bueno_cheque,
   pendientes: m.pendientes, // motivos que impiden turnarla (vacío = lista)
 });
@@ -315,6 +320,8 @@ function listadoDesdeApi(l) {
     comprometido: numeroONada(l.comprometido),
     disponible: numeroONada(l.disponible),
     filas: l.aprobado_el ? l.filas : undefined,
+    // Sesión del Comité que lo aprobó (RO 9.4.2): con ella se arma el acta en PDF
+    sesion: l.aprobado_el && l.sesion && Object.keys(l.sesion).length ? l.sesion : null,
   };
 }
 
@@ -740,9 +747,10 @@ export function ProveedorAlmacen({ children }) {
     },
     // { modalidad, obligacion, fecha, resultado, observaciones, formato: File | null }
     // Plantaciones (verificación final): además porcentajeEjecutado y plantaDistribuida ("true" | "false")
-    async registrarInspeccion(solicitudId, { modalidad, obligacion, fecha, resultado, observaciones, formato, porcentajeEjecutado, plantaDistribuida }) {
+    async registrarInspeccion(solicitudId, { reporte, modalidad, obligacion, fecha, resultado, observaciones, formato, porcentajeEjecutado, plantaDistribuida }) {
       const datos = new FormData();
       datos.append("solicitud", solicitudId);
+      if (reporte) datos.append("reporte", reporte); // la evaluación final no lo manda: es la del informe final
       datos.append("modalidad", modalidad);
       datos.append("obligacion", obligacion);
       datos.append("fecha", fecha);
@@ -831,9 +839,10 @@ export function ProveedorAlmacen({ children }) {
       datos.append("comprobante", comprobante);
       if (formaPago === "CHEQUE" && justificacionCheque) datos.append("justificacion_cheque", justificacionCheque.trim());
       if (formaPago === "CHEQUE" && vistoBuenoCheque) datos.append("visto_bueno_cheque", vistoBuenoCheque);
-      const pagada = ministracionDesdeApi(await pedir(`/ministraciones/${ministracion.id}/pagar/`, { metodo: "POST", datos }));
+      const respuesta = await pedir(`/ministraciones/${ministracion.id}/pagar/`, { metodo: "POST", datos });
       actualizar(await pedir(`/solicitudes/${ministracion.solicitud}/`));
-      return pagada;
+      // Django avisa a la persona por correo en automático; correoEnviado dice si salió
+      return { ...ministracionDesdeApi(respuesta), correoEnviado: respuesta.correo_enviado };
     },
     // Ventanilla · HU-4.1-04: Django manda el correo a la persona beneficiaria
     async notificarPago(ministracion) {
@@ -915,6 +924,16 @@ export function ProveedorAlmacen({ children }) {
       actualizar(await pedir(`/solicitudes/${respuesta.solicitud}/`));
       return reintegroDesdeApi(respuesta);
     },
+    // Beneficiario: sus ministraciones (pagadas y por pagar) con comprobante y documentos (con el token de su cuenta)
+    async leerMisPagos() {
+      return (await pedir("/ministraciones/mias/", { conToken: true })).map(ministracionDesdeApi);
+    },
+    // Beneficiario: contesta si recibió el pago. Con "no" se manda una nota de qué pasó.
+    async confirmarPago(ministracion, recibida, nota = "") {
+      const m = await pedir(`/ministraciones/${ministracion.id}/confirmar/`, { metodo: "POST", datos: { recibida, nota }, conToken: true });
+      actualizar(await pedir(`/solicitudes/${ministracion.solicitud}/`));
+      return ministracionDesdeApi(m);
+    },
     // Beneficiario · HU-4.2-02: sus requerimientos de reintegro (con el token de su cuenta)
     async leerMisReintegros() {
       return (await pedir("/reintegros/mios/", { conToken: true })).map(reintegroDesdeApi);
@@ -947,6 +966,14 @@ export function ProveedorAlmacen({ children }) {
       respuesta.solicitudes.forEach(actualizar);
       ponerListado(respuesta.listado);
       return { sinCorreo: respuesta.sin_correo };
+    },
+
+    // RO 9.4.1 · Quiénes integran el Comité del programa y cuántos dan quórum (para la lista de asistencia)
+    leerComite: (programa) => pedir(`/listados/comite/?programa=${encodeURIComponent(programa)}`),
+
+    // RO 9.4.2 · Registra quién firmó el acta de la sesión
+    async firmarActa(convocatoriaId, claves) {
+      ponerListado(await pedir("/listados/firmar-acta/", { metodo: "POST", datos: { convocatoria: convocatoriaId, claves } }));
     },
 
     // Reabrir: el listado vuelve a borrador y las beneficiarias regresan a "Jurídico favorable"

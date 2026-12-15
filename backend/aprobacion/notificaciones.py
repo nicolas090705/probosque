@@ -117,13 +117,22 @@ def avisar_alta_beneficiario(solicitud):
         return False
 
 
-def enviar_contrato(solicitud, contrato_pdf, numero, folio_proyecto):
+def compromisos_del_contrato(modelo):
+    """Los compromisos que trae el contrato (clave "compromisos" del modelo con el que el portal generó el PDF), para
+    repetirlos en el correo con las mismas palabras. Lista vacía si no llegaron."""
+    compromisos = modelo.get('compromisos') if isinstance(modelo, dict) else None
+    return [str(c) for c in compromisos] if isinstance(compromisos, list) else []
+
+
+def enviar_contrato(solicitud, contrato_pdf, numero, folio_proyecto, compromisos=()):
     """HU-2.7-01: manda al beneficiario su contrato de adhesión (PDF adjunto) y le notifica que ya
     forma parte del programa. A diferencia del aviso de faltantes, aquí el correo ES la acción:
     si falla, el error sube a la vista y no se anota nada en el historial."""
     programa = solicitud.convocatoria.programa.nombre
     ejercicio = solicitud.convocatoria.ejercicio
     asunto = f'PROBOSQUE · Ya forma parte del programa {programa} · Contrato {numero}'
+    lista = ''.join(f'  {i}. {c}\n' for i, c in enumerate(compromisos, start=1))
+    lista = f'Al firmar, usted se compromete a:\n{lista}\n' if lista else ''
     mensaje = (
         f'Estimada persona beneficiaria ({solicitud.nombres} {solicitud.primer_apellido}):\n\n'
         f'Le informamos que su solicitud {solicitud.folio} fue aprobada por el Comité en el listado definitivo, '
@@ -135,6 +144,7 @@ def enviar_contrato(solicitud, contrato_pdf, numero, folio_proyecto):
         f'suscribirlo en tiempo y forma, dentro de los plazos que establece la Convocatoria. Puede firmarlo en '
         f'línea desde su cuenta (Mis solicitudes → Contrato de adhesión) o acudir con una identificación oficial '
         f'a la Delegación Regional Forestal {solicitud.delegacion}.\n\n'
+        f'{lista}'
         f'El apoyo se entrega en ministraciones después de la firma del contrato y conforme a la '
         f'disponibilidad presupuestal de PROBOSQUE.\n\n'
         f'Este correo se generó automáticamente; no lo responda.'

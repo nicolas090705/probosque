@@ -18,6 +18,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from aprobacion.comite import sesion_de_prueba
 from aprobacion.models import Contrato, CuentaBancaria, DiagnosticoTecnico, Formalizacion
 from finanzas.models import Ministracion, Reintegro
 from registro.models import Convocatoria, Programa, Solicitud
@@ -305,6 +306,7 @@ class BeneficiarioRestauracionTests(BaseRestauracion):
             'convocatoria': self.convocatoria.id, 'techo': '100000', 'comprometido': monto,
             'disponible': str(Decimal('100000') - Decimal(monto)), 'filas': [],
             'aprobadas': [{'solicitud': self.solicitud.id, 'folio_proyecto': 'RHF-2026-P001', 'monto': monto}],
+            'sesion': sesion_de_prueba('restauracion'),
         }, format='json')
 
     def llevar_a_formalizado(self):
@@ -359,6 +361,7 @@ class PtrfiActualizadoTests(BaseRestauracion):
             'convocatoria': self.convocatoria.id, 'techo': '100000', 'comprometido': monto,
             'disponible': str(Decimal('100000') - Decimal(monto)), 'filas': [],
             'aprobadas': [{'solicitud': self.solicitud.id, 'monto': monto}],
+            'sesion': sesion_de_prueba('restauracion'),
         }, format='json')
         self.assertEqual(r.status_code, 200, r.data)
         self.solicitud.refresh_from_db()

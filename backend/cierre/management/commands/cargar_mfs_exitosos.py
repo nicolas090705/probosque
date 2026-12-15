@@ -224,7 +224,7 @@ class Command(BaseCommand):
                 importe=importe, referencia=f'RAS{s.pk:04d}{numero}', pagada_el=pagada, notificada_el=pagada + timedelta(days=1),
                 comprobante=archivo(f'comprobante_{s.folio}_{numero}.pdf', f'Comprobante de pago {numero} {s.folio}'),
             )
-            tipos = ['SOLICITUD_CHEQUE', 'RECIBO'] + (['ENTREGABLE'] if numero == 2 else [])
+            tipos = ['SOLICITUD_CHEQUE', 'OFICIO_DELEGACION'] + (['ENTREGABLE'] if numero == 2 else [])
             for tipo_soporte in tipos:
                 SoporteMinistracion.objects.create(ministracion=m, tipo=tipo_soporte, cargado_el=pagada - timedelta(days=7),
                                                    archivo=archivo(f'{tipo_soporte.lower()}_{s.folio}_{numero}.pdf', f'{tipo_soporte} {s.folio}'))

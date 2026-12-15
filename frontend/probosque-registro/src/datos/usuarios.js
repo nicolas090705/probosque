@@ -80,6 +80,7 @@ export const SECCIONES = [
   { a: "/solicitudes-cheque", texto: "Solicitudes de cheque", roles: [ROLES.SERVICIOS] }, // HU-4.1-02 soportes
   { a: "/pagos", texto: "Pagos", roles: [ROLES.FINANZAS] }, // HU-4.1-03 cheque o depósito
   { a: "/nomina", texto: "Nómina", roles: [ROLES.FINANZAS] }, // HU-4.1-03: Finanzas consulta las ministraciones
+  { a: "/oficios-pago", texto: "Oficios de pago", roles: [ROLES.DELEGACION] }, // oficio de solicitud de pago (RO 10.1)
   { a: "/pagos-disponibles", texto: "Pagos disponibles", roles: [ROLES.DELEGACION] }, // HU-4.1-04 aviso
   { a: "/reintegros", texto: "Reintegros", roles: [ROLES.JURIDICO] }, // HU-4.2-01
   { a: "/sanciones", texto: "Sanciones y sustituciones", roles: [ROLES.COMITE, ROLES.COORDINADOR] }, // N9 y N21 · RO 8.1.9 y 10.2

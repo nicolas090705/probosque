@@ -2,7 +2,7 @@ import { useState } from "react";
 import { HashRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { CONCEPTOS, ESTADOS, ESTADO_CORTO, ETIQUETA_ESTADO, TONO_ESTADO, nombrePrograma, normalizarProgramaId } from "./datos/catalogos";
 import { camposDeConvocatoria, etiquetaCompleta, formatearRespuesta, formularioDePrograma } from "./datos/camposFormulario";
-import { ROLES, ROLES_EXPEDIENTE, descripcionDeUsuario, seccionesDe } from "./datos/usuarios";
+import { INICIO_DE_ROL, ROLES, ROLES_EXPEDIENTE, descripcionDeUsuario, seccionesDe } from "./datos/usuarios";
 import { ProveedorAlmacen, useAlmacen } from "./estado/Almacen";
 import { ProveedorSesion, useSesion } from "./estado/Sesion";
 import EnlaceUbicacion from "./componentes/EnlaceUbicacion";
@@ -23,6 +23,7 @@ import EntregaPlanta from "./paginas/EntregaPlanta";
 import Ministraciones from "./paginas/Ministraciones";
 import SolicitudesCheque from "./paginas/SolicitudesCheque";
 import Pagos from "./paginas/Pagos";
+import OficiosPago from "./paginas/OficiosPago";
 import PagosDisponibles from "./paginas/PagosDisponibles";
 import Reintegros from "./paginas/Reintegros";
 import Sanciones from "./paginas/Sanciones";
@@ -66,6 +67,11 @@ function Protegida({ roles, children }) {
         <p className="app-vacio">
           Esta pantalla no corresponde a tu cuenta ({descripcionDeUsuario(usuario)}). Usa las secciones de la
           barra superior o cierra sesión para entrar con otra cuenta.
+        </p>
+        <p>
+          <Link className="app-boton app-boton--primario" to={INICIO_DE_ROL[usuario.rol]} replace>
+            Ir a mi inicio
+          </Link>
         </p>
       </div>
     );
@@ -214,6 +220,7 @@ function RutaRecepcion() {
       plazoVencido: Boolean(s.limiteSubsanacion) && hoyISO() > s.limiteSubsanacion,
       detalles: [
         ["Acuse de recepción", <Link key="acuse" to={`/acuse/${s.folio}`}>Ver acuse (PDF)</Link>],
+        ["Solicitud llena", <Link key="copia" to={`/copia-solicitud/${s.folio}`}>Ver copia de la solicitud (PDF)</Link>],
         ["Registrada el", fechaLarga(s.registradaEl)],
         ["Medio de registro", s.origen === "VENTANILLA" ? "Ventanilla de la Delegación" : "En línea"],
         ["Notificar faltantes a más tardar", fechaLarga(s.limiteAvisoFaltantes)], // N5: 10 días naturales
@@ -570,7 +577,7 @@ function Navegacion() {
               className="app-enlace"
               onClick={() => {
                 salir();
-                navegar("/");
+                navegar("/", { replace: true });
               }}
             >
               Cerrar sesión
@@ -625,6 +632,7 @@ export default function App() {
               {/* Registro público: no se necesita crear una cuenta */}
               <Route path="/registro/:id" element={<RutaRegistro />} />
               <Route path="/acuse/:folio" element={<Documento tipo="acuse" />} />
+              <Route path="/copia-solicitud/:folio" element={<Documento tipo="solicitud" />} />
               <Route path="/estatus" element={<RutaEstatus />} />
               <Route path="/lista-oficial" element={<ListaOficial />} />
               {/* Personal de PROBOSQUE */}
@@ -651,6 +659,7 @@ export default function App() {
               <Route path="/solicitudes-cheque" element={<Protegida roles={[SERVICIOS]}><SolicitudesCheque /></Protegida>} />
               <Route path="/pagos" element={<Protegida roles={[FINANZAS]}><Pagos /></Protegida>} />
               <Route path="/nomina" element={<Protegida roles={[FINANZAS]}><Nomina /></Protegida>} />
+              <Route path="/oficios-pago" element={<Protegida roles={[DELEGACION]}><OficiosPago /></Protegida>} />
               <Route path="/pagos-disponibles" element={<Protegida roles={[DELEGACION]}><PagosDisponibles /></Protegida>} />
               <Route path="/reintegros" element={<Protegida roles={[JURIDICO]}><Reintegros /></Protegida>} />
               <Route path="/sanciones" element={<Protegida roles={[COMITE, COORDINADOR]}><Sanciones /></Protegida>} />

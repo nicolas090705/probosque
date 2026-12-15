@@ -21,16 +21,16 @@ from registro.models import Convocatoria, Solicitud, folios_de_proyecto
 from registro.serializers import SolicitudSerializer
 from registro.views import aplicar_regla
 
-from . import criterios_mfs, criterios_ps, criterios_rhf, priorizacion
+from . import comite, criterios_mfs, criterios_ps, criterios_rhf, priorizacion
 from .models import (
     Contrato, CuentaBancaria, DiagnosticoTecnico, Dictamen, FirmaContrato, Formalizacion, Listado, Priorizacion,
     Sustitucion, VisitaProgramada, criterios_de, dictamenes_requeridos, en_area_elegible, es_ps, es_rhf, fecha_envio_contrato, hectareas,
     hectareas_pedidas, motivo_ptrfi, motivo_sin_diagnostico, nombre_concepto, registrar_diagnostico,
     sobreposiciones_de, zonas_de,
 )
-from .notificaciones import avisar_alta_beneficiario, avisar_faltantes, avisar_no_factible, avisar_visita, enviar_contrato
+from .notificaciones import avisar_alta_beneficiario, avisar_faltantes, avisar_no_factible, avisar_visita, compromisos_del_contrato, enviar_contrato
 from .serializers import (
-    AprobarListadoSerializer, BorradorListadoSerializer, ContratoSerializer, CuentaBancariaSerializer,
+    AprobarListadoSerializer, BorradorListadoSerializer, FirmarActaSerializer, ContratoSerializer, CuentaBancariaSerializer,
     ContratoFirmadoSerializer, DiagnosticoTecnicoSerializer, FirmaContratoSerializer, FirmarContratoSerializer, RegistrarDiagnosticoSerializer,
     DatosBancariosSerializer, DictamenSerializer, FormalizacionSerializer, RegistrarFormalizacionSerializer,
     EnvioContratoSerializer, EvaluarPrioridadSerializer, FaltantesSerializer, GenerarContratoSerializer, ImportarListadoSerializer,
@@ -101,7 +101,8 @@ class ExpedienteViewSet(viewsets.GenericViewSet):
             ]})
         numero = datos.validated_data['numero']
         try:
-            enviar_contrato(solicitud, datos.validated_data['contrato'], numero, datos.validated_data['folio_proyecto'])
+            enviar_contrato(solicitud, datos.validated_data['contrato'], numero, datos.validated_data['folio_proyecto'],
+                            compromisos_del_contrato(datos.validated_data.get('modelo')))
         except Exception:
             logger.exception('No se pudo enviar el contrato de %s', solicitud.folio)
             return Response(
@@ -455,7 +456,8 @@ class ListadoViewSet(viewsets.ViewSet):
     """HU-2.5-01 · Listado de cada convocatoria, guardado en la base de datos.
       GET  /api/listados/           → los listados de todas las convocatorias
       POST /api/listados/guardar/   → techo y montos capturados (borrador)
-      POST /api/listados/aprobar/   → foto del listado definitivo; las aprobadas pasan a BENEFICIARIO
+      GET  /api/listados/comite/?programa=<clave> → integración del Comité y quórum (RO 9.4)
+      POST /api/listados/aprobar/   → foto del listado definitivo y sesión del Comité; las aprobadas pasan a BENEFICIARIO
       POST /api/listados/reabrir/   → regresa el listado a borrador y las beneficiarias a JURIDICO_FAVORABLE
       POST /api/listados/importar/  → sube una sola vez un listado que estaba en el navegador
     Aprobar y reabrir son todo o nada (transaction.atomic): si una solicitud falla, nada cambia."""
@@ -483,6 +485,15 @@ class ListadoViewSet(viewsets.ViewSet):
     def list(self, request):
         return Response(ListadoSerializer(Listado.objects.all(), many=True).data)
 
+    @extend_schema(parameters=[OpenApiParameter('programa', str, required=True)], responses=None)
+    @action(detail=False, methods=['get'])
+    def comite(self, request):
+        """Quiénes integran el Comité del programa y cuántos dan quórum: la pantalla arma la lista de asistencia."""
+        try:
+            return Response(comite.comite_de(request.query_params.get('programa', '')))
+        except DjangoValidationError as error:
+            raise ValidationError({'programa': error.messages})
+
     @extend_schema(request=BorradorListadoSerializer, responses=ListadoSerializer)
     @action(detail=False, methods=['post'])
     def guardar(self, request):
@@ -507,6 +518,10 @@ class ListadoViewSet(viewsets.ViewSet):
         d = datos.validated_data
         convocatoria = self._convocatoria(d['convocatoria'])
         aprobadas = d['aprobadas']
+        try:  # RO 9.4.2: sin sesión válida (quórum, convocatoria a tiempo) no hay listado definitivo
+            sesion = comite.revisar_sesion(convocatoria.programa.clave, d['sesion'])
+        except DjangoValidationError as error:
+            raise ValidationError({'sesion': error.message_dict if hasattr(error, 'error_dict') else error.messages})
         if sum(a['monto'] for a in aprobadas) != d['comprometido']:
             raise ValidationError({'comprometido': ['No coincide con la suma de los montos aprobados.']})
         ids = [a['solicitud'] for a in aprobadas]
@@ -523,7 +538,10 @@ class ListadoViewSet(viewsets.ViewSet):
                 folios = dict(zip(ids, folios_de_proyecto(convocatoria, len(ids))))
                 filas = [{**f, 'folioProyecto': folios.get(f.get('id'), '')} for f in d['filas']]
                 listado.techo, listado.comprometido, listado.disponible = d['techo'], d['comprometido'], d['disponible']
-                listado.filas, listado.aprobado_el = filas, timezone.localdate()
+                listado.filas, listado.aprobado_el, listado.sesion = filas, timezone.localdate(), sesion
+                # Levanta el acta la Secretaría Técnica (o la Presidencia, si en Guardabosques sesionó sin ella)
+                presentes = [a['clave'] for a in sesion['asistentes']]
+                comite.firmar_acta(sesion, [c for c in (comite.SECRETARIA, comite.PRESIDENCIA) if c in presentes][:1])
                 self._guardar(listado)
                 for a in aprobadas:
                     encontradas[a['solicitud']].aprobar_por_comite(folios[a['solicitud']], a['monto'])
@@ -540,6 +558,24 @@ class ListadoViewSet(viewsets.ViewSet):
             'sin_correo': sin_correo,
         })
 
+    @extend_schema(request=FirmarActaSerializer, responses=ListadoSerializer)
+    @action(detail=False, methods=['post'], url_path='firmar-acta')
+    def firmar_acta(self, request):
+        """{convocatoria, claves: ['VOCAL_1', ...]} · Registra quién firmó el acta de la sesión (RO 9.4.2)."""
+        datos = FirmarActaSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        convocatoria = self._convocatoria(datos.validated_data['convocatoria'])
+        with transaction.atomic():
+            listado = Listado.objects.select_for_update().filter(convocatoria=convocatoria).first()
+            if listado is None or not listado.aprobado or not listado.sesion:
+                raise ValidationError({'non_field_errors': ['Primero se aprueba el listado en la sesión del Comité.']})
+            try:
+                comite.firmar_acta(listado.sesion, datos.validated_data['claves'])
+            except DjangoValidationError as error:
+                raise ValidationError({'non_field_errors': error.messages})
+            listado.save(update_fields=['sesion'])
+        return Response(ListadoSerializer(listado).data)
+
     @extend_schema(request=ReabrirListadoSerializer, responses=None)
     @action(detail=False, methods=['post'])
     def reabrir(self, request):
@@ -553,7 +589,7 @@ class ListadoViewSet(viewsets.ViewSet):
                     solicitud.quitar_del_listado()
                 listado, _ = Listado.objects.get_or_create(convocatoria=convocatoria)
                 listado.aprobado_el = listado.comprometido = listado.disponible = None
-                listado.filas = []
+                listado.filas, listado.sesion = [], {}  # al volver a aprobar se registra la nueva sesión
                 listado.save()
         except DjangoValidationError as error:
             raise ValidationError({'non_field_errors': error.messages})
