@@ -18,6 +18,33 @@ export function mesLargo(periodo) {
   return nombre ? `${nombre} de ${anio}` : "";
 }
 
+// "2026-12" → "Diciembre 2026" (así lo ve el área técnica al elegir qué mes evalúa; igual que Django)
+export function mesTitulo(periodo) {
+  const [anio, mes] = String(periodo ?? "").split("-");
+  const nombre = NOMBRES_MES[Number(mes) - 1];
+  return nombre ? `${nombre[0].toUpperCase()}${nombre.slice(1)} ${anio}` : "";
+}
+
+// HU-3.2-01 · Qué puede evaluar el área técnica con lo que envió la persona beneficiaria:
+//   pendientes: los reportes (cada mes, o el entregable en MFS) que ya envió y todavía no se evalúan
+//   finalLista: la evaluación final se habilita con el informe final enviado y todos los demás ya evaluados
+//   motivoFinal: por qué todavía no (para mostrarlo junto a la opción deshabilitada)
+export function opcionesDeEvaluacion({ reportes, inspecciones }) {
+  const evaluados = new Set(inspecciones.map((i) => i.reporte).filter(Boolean));
+  const textoDe = (r) => (r.tipo === "PERIODICO" ? mesTitulo(r.periodo) : r.tipoTexto);
+  const pendientes = reportes
+    .filter((r) => r.tipo !== "FINAL" && !evaluados.has(r.id))
+    .sort((a, b) => String(a.periodo).localeCompare(String(b.periodo)))
+    .map((r) => ({ id: r.id, texto: textoDe(r) }));
+  const informeFinal = reportes.some((r) => r.tipo === "FINAL");
+  const motivoFinal = !informeFinal
+    ? "Se habilita cuando la persona beneficiaria envíe su informe final."
+    : pendientes.length
+      ? `Antes evalúa: ${pendientes.map((p) => p.texto).join(", ")}.`
+      : "";
+  return { pendientes, finalLista: informeFinal && pendientes.length === 0, motivoFinal };
+}
+
 // Cuántos meses dura el cumplimiento que se le asignó (de la firma a la fecha límite). Igual que Django:
 // un mes empezado cuenta completo (15/ene → 15/jun = 5; 15/ene → 20/jun = 6). Mínimo 1.
 export function mesesDeCumplimiento(firmadoEl, fechaLimite) {
@@ -60,13 +87,15 @@ export function validarReporte({ tipo, periodo, actividades, archivo, soportes =
 }
 
 // HU-3.2-01 · firmadoEl: fecha de firma del contrato · tieneInformeFinal: la persona ya envió su informe final
-export function validarInspeccion({ modalidad, obligacion, fecha, resultado, observaciones, formato }, { firmadoEl, hoy, tieneInformeFinal }) {
+export function validarInspeccion(
+  { reporte, modalidad, obligacion, fecha, resultado, observaciones, formato },
+  { firmadoEl, hoy, finalLista = true, motivoFinal = "" }
+) {
   const errores = {};
   if (!modalidad) errores.modalidad = "Elige si la evaluación fue de campo o de gabinete.";
-  if (!obligacion) errores.obligacion = "Elige qué obligaciones se evaluaron.";
-  else if (obligacion === "FINAL" && !tieneInformeFinal) {
-    errores.obligacion = "La persona beneficiaria todavía no envía su informe final de actividades.";
-  }
+  if (!obligacion) errores.obligacion = "Elige si es una evaluación mensual o la evaluación final.";
+  else if (obligacion === "FINAL" && !finalLista) errores.obligacion = motivoFinal;
+  else if (obligacion === "INTERMEDIA" && !reporte) errores.reporte = "Elige el mes que vas a evaluar.";
   if (!fecha) errores.fecha = "Captura la fecha de la evaluación.";
   else if (fecha > hoy) errores.fecha = "La fecha no puede ser posterior a hoy.";
   else if (firmadoEl && fecha < firmadoEl) errores.fecha = "La evaluación no puede ser anterior a la firma del contrato.";

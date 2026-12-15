@@ -20,7 +20,7 @@ from registro.models import Convocatoria, Solicitud, folios_de_proyecto
 from registro.serializers import SolicitudSerializer
 from registro.views import aplicar_regla
 
-from . import criterios_mfs, criterios_rhf, priorizacion
+from . import comite, criterios_mfs, criterios_rhf, priorizacion
 from .models import (
     Contrato, CuentaBancaria, DiagnosticoTecnico, Dictamen, FirmaContrato, Formalizacion, Listado, Priorizacion,
     Sustitucion, dictamenes_requeridos, en_area_elegible, es_rhf, fecha_envio_contrato, hectareas, motivo_ptrfi,
@@ -362,7 +362,8 @@ class ListadoViewSet(viewsets.ViewSet):
     """HU-2.5-01 · Listado de cada convocatoria, guardado en la base de datos.
       GET  /api/listados/           → los listados de todas las convocatorias
       POST /api/listados/guardar/   → techo y montos capturados (borrador)
-      POST /api/listados/aprobar/   → foto del listado definitivo; las aprobadas pasan a BENEFICIARIO
+      GET  /api/listados/comite/?programa=<clave> → integración del Comité y quórum (RO 9.4)
+      POST /api/listados/aprobar/   → foto del listado definitivo y sesión del Comité; las aprobadas pasan a BENEFICIARIO
       POST /api/listados/reabrir/   → regresa el listado a borrador y las beneficiarias a JURIDICO_FAVORABLE
       POST /api/listados/importar/  → sube una sola vez un listado que estaba en el navegador
     Aprobar y reabrir son todo o nada (transaction.atomic): si una solicitud falla, nada cambia."""
@@ -390,6 +391,15 @@ class ListadoViewSet(viewsets.ViewSet):
     def list(self, request):
         return Response(ListadoSerializer(Listado.objects.all(), many=True).data)
 
+    @extend_schema(parameters=[OpenApiParameter('programa', str, required=True)], responses=None)
+    @action(detail=False, methods=['get'])
+    def comite(self, request):
+        """Quiénes integran el Comité del programa y cuántos dan quórum: la pantalla arma la lista de asistencia."""
+        try:
+            return Response(comite.comite_de(request.query_params.get('programa', '')))
+        except DjangoValidationError as error:
+            raise ValidationError({'programa': error.messages})
+
     @extend_schema(request=BorradorListadoSerializer, responses=ListadoSerializer)
     @action(detail=False, methods=['post'])
     def guardar(self, request):
@@ -414,6 +424,10 @@ class ListadoViewSet(viewsets.ViewSet):
         d = datos.validated_data
         convocatoria = self._convocatoria(d['convocatoria'])
         aprobadas = d['aprobadas']
+        try:  # RO 9.4.2: sin sesión válida (quórum, convocatoria a tiempo) no hay listado definitivo
+            sesion = comite.revisar_sesion(convocatoria.programa.clave, d['sesion'])
+        except DjangoValidationError as error:
+            raise ValidationError({'sesion': error.message_dict if hasattr(error, 'error_dict') else error.messages})
         if sum(a['monto'] for a in aprobadas) != d['comprometido']:
             raise ValidationError({'comprometido': ['No coincide con la suma de los montos aprobados.']})
         ids = [a['solicitud'] for a in aprobadas]
@@ -430,7 +444,7 @@ class ListadoViewSet(viewsets.ViewSet):
                 folios = dict(zip(ids, folios_de_proyecto(convocatoria, len(ids))))
                 filas = [{**f, 'folioProyecto': folios.get(f.get('id'), '')} for f in d['filas']]
                 listado.techo, listado.comprometido, listado.disponible = d['techo'], d['comprometido'], d['disponible']
-                listado.filas, listado.aprobado_el = filas, timezone.localdate()
+                listado.filas, listado.aprobado_el, listado.sesion = filas, timezone.localdate(), sesion
                 self._guardar(listado)
                 for a in aprobadas:
                     encontradas[a['solicitud']].aprobar_por_comite(folios[a['solicitud']], a['monto'])
@@ -460,7 +474,7 @@ class ListadoViewSet(viewsets.ViewSet):
                     solicitud.quitar_del_listado()
                 listado, _ = Listado.objects.get_or_create(convocatoria=convocatoria)
                 listado.aprobado_el = listado.comprometido = listado.disponible = None
-                listado.filas = []
+                listado.filas, listado.sesion = [], {}  # al volver a aprobar se registra la nueva sesión
                 listado.save()
         except DjangoValidationError as error:
             raise ValidationError({'non_field_errors': error.messages})

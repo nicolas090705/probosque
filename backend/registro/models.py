@@ -76,6 +76,21 @@ class Convocatoria(models.Model):
     def clean(self):
         if self.fecha_apertura and self.fecha_clausura and self.fecha_clausura < self.fecha_apertura:
             raise ValidationError({'fecha_clausura': 'La fecha de clausura debe ser posterior a la de apertura.'})
+        # Una sola convocatoria vigente por programa: no se publica otra del mismo programa mientras haya una
+        # abierta (o próxima) cuyo periodo de registro se encime con el nuevo. Ya cerrada, sí se publica la siguiente.
+        if self.programa_id and self.fecha_apertura and self.fecha_clausura:
+            vigente = Convocatoria.objects.filter(
+                programa_id=self.programa_id,
+                # no cerrada (abierta o próxima) y que siga vigente cuando abra la nueva...
+                fecha_clausura__gte=max(timezone.localdate(), self.fecha_apertura),
+                # ...y que abra antes de que cierre la nueva: los periodos se enciman
+                fecha_apertura__lte=self.fecha_clausura,
+            ).exclude(pk=self.pk).order_by('fecha_apertura').first()
+            if vigente:
+                raise ValidationError(
+                    f'Ya hay una convocatoria {vigente.estado} de {vigente.programa} (del {vigente.fecha_apertura:%d/%m/%Y} '
+                    f'al {vigente.fecha_clausura:%d/%m/%Y}). Publica la siguiente cuando cierre, con fechas posteriores.'
+                )
 
 
 class Delegacion(models.TextChoices):

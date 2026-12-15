@@ -11,6 +11,7 @@ from unittest.mock import patch
 from django.core.management import call_command
 from django.test import override_settings
 
+from aprobacion.comite import sesion_de_prueba
 from aprobacion.models import Contrato, CuentaBancaria, Formalizacion
 from aprobacion.tests_restauracion import CLABE, MEDIA_PRUEBAS, BaseRestauracion, archivo
 from finanzas.models import Ministracion
@@ -31,6 +32,7 @@ class VerificacionFinalRestauracionTests(BaseRestauracion):
         r = self.client.post('/api/listados/aprobar/', {
             'convocatoria': self.convocatoria.id, 'techo': '100000', 'comprometido': '20000.00', 'disponible': '80000.00',
             'filas': [], 'aprobadas': [{'solicitud': self.solicitud.id, 'folio_proyecto': 'RHF-P', 'monto': '20000.00'}],
+            'sesion': sesion_de_prueba('restauracion'),
         }, format='json')
         self.assertEqual(r.status_code, 200, r.data)
         self.solicitud.refresh_from_db()

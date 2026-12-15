@@ -65,7 +65,12 @@ export default function Pagos() {
           onCerrar={() => setAbierta(null)}
           onPagada={(pagada) => {
             setMinistraciones((antes) => antes.map((m) => (m.id === pagada.id ? pagada : m)));
-            setAviso(`${pagada.folioProyecto}: se registró el pago de la ministración ${pagada.numero} (${pesos(pagada.importe)}).`);
+            setAviso(
+              `${pagada.folioProyecto}: se registró el pago de la ministración ${pagada.numero} (${pesos(pagada.importe)}). ` +
+                (pagada.correoEnviado
+                  ? "Se avisó por correo a la persona beneficiaria."
+                  : "No se pudo enviar el correo a la persona beneficiaria; el pago sí quedó registrado.")
+            );
             setAbierta(null);
           }}
         />

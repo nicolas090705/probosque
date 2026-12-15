@@ -277,12 +277,16 @@ def asignar_esquema(solicitud, clave):
 # ---------- HU-4.1-02 · Soportes de la solicitud de cheque ----------
 
 class SoporteMinistracion(models.Model):
-    """Documentación comprobatoria que integra el Área Responsable del Programa (RO RHF 10.1 l y o) para tramitar el pago.
-    El contrato firmado y el estado de cuenta ya están en el expediente (HU-2.8-01 y HU-2.9-01): no se repiten.
-    Por definir: la lista oficial de soportes; por ahora se piden la solicitud de cheque y el recibo."""
+    """Documentación comprobatoria que integra el Área Responsable del Programa para tramitar el pago (ver
+    soportes_requeridos). Lo que ya está en el expediente no se repite: contrato firmado (HU-2.8-01), estado de
+    cuenta (HU-2.9-01), identificación oficial (HU-1.2-01) y dictámenes (HU-2.3/2.4)."""
 
     class Tipo(models.TextChoices):
         SOLICITUD_CHEQUE = 'SOLICITUD_CHEQUE', 'Solicitud de cheque o de transferencia'
+        # RO MFS 10.1.1 k, RHF 10.1 l y o, PS 10.1 k y n, CC 10.1 XI y XIII, PSAH 10.1 VIII
+        OFICIO_DELEGACION = 'OFICIO_DELEGACION', 'Oficio de solicitud de pago de la Delegación Regional Forestal'
+        # Opcional: ninguna RO lo pide antes del pago. En PEG el acuse de recibo del depósito se recaba DESPUÉS
+        # (RO PEG 10.1 XV); se conserva para las solicitudes que ya lo tienen
         RECIBO = 'RECIBO', 'Recibo firmado por la persona beneficiaria'
         ENTREGABLE = 'ENTREGABLE', 'Entregable de la ministración'
         # RO MFS 10.1.1 l): los núcleos agrarios entregan además el contrato con su prestador de servicios técnicos
@@ -304,17 +308,29 @@ class SoporteMinistracion(models.Model):
             raise ValidationError('La solicitud de cheque ya se turnó a Finanzas: ya no se le agregan soportes.')
         if self.archivo and not self.archivo.name.lower().endswith(FORMATOS_SOPORTE):
             raise ValidationError({'archivo': 'Los soportes deben ser PDF, JPG o PNG.'})
+        if (self.tipo == self.Tipo.OFICIO_DELEGACION and self.ministracion_id and SoporteMinistracion.objects
+                .filter(ministracion_id=self.ministracion_id, tipo=self.tipo).exclude(pk=self.pk).exists()):
+            raise ValidationError({'tipo': 'La Delegación ya emitió el oficio de solicitud de pago de esta ministración.'})
 
 
 def soportes_requeridos(ministracion):
-    """Tipos de soporte que pide cada ministración. En MFS:
+    """Tipos de soporte que pide cada ministración:
+      · todas: la solicitud de cheque o de transferencia que genera el Área Responsable del Programa;
+      · todas menos PEG: el oficio de solicitud de pago de la Delegación Regional, porque la solicitud del recurso
+        se genera "posterior a la recepción del oficio de solicitud de pago de la Delegación Regional" (RO MFS
+        10.1.1 k, RHF 10.1 l y o, PS 10.1 k y n, CC 10.1 XI y XIII; PSAH 10.1 VIII lo llama "Oficio de solicitud").
+        En PEG la solicitud se genera tras la evaluación interna de participación (RO PEG 10.1 XIII), que ya
+        revisa motivos_guardabosques().
+    En MFS además:
       · la primera, si es núcleo agrario, el contrato de prestación de servicios técnicos firmado y sellado
         (RO MFS 10.1.1 l: el recurso se entrega "una vez que cuente con el Contrato de Adhesión y en su caso el
         contrato de Prestación de Servicios Técnicos ... (en caso de núcleos agrarios)");
       · la segunda, su entregable: la bitácora para autorizar el Programa de Manejo (ETF) o la solicitud de
         auditoría (FSC), RO MFS 7.2 y 10.1.1 m)."""
-    tipos = [SoporteMinistracion.Tipo.SOLICITUD_CHEQUE, SoporteMinistracion.Tipo.RECIBO]
+    tipos = [SoporteMinistracion.Tipo.SOLICITUD_CHEQUE]
     solicitud = ministracion.solicitud
+    if solicitud.convocatoria.programa.clave != PROGRAMA_PEG:
+        tipos.append(SoporteMinistracion.Tipo.OFICIO_DELEGACION)
     if solicitud.convocatoria.programa.clave == PROGRAMA_MFS:
         if ministracion.numero == 1 and solicitud.tipo_persona == 'Núcleo Agrario':
             tipos.append(SoporteMinistracion.Tipo.CONTRATO_SERVICIOS)

@@ -22,6 +22,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from aprobacion.comite import sesion_de_prueba
 from registro.geo import leer_poligono_subido
 from registro.management.commands.datos_prueba import SOLICITUDES, clabe_de_prueba
 from registro.models import Convocatoria, Programa, Solicitud
@@ -167,6 +168,7 @@ class Command(BaseCommand):
         self.paso(f'Comité aprueba el listado (${monto:,.2f})', api.post('/api/listados/aprobar/', {
             'convocatoria': convocatoria.id, 'techo': str(monto), 'comprometido': str(monto), 'disponible': '0',
             'filas': [], 'aprobadas': [{'solicitud': sid, 'folio_proyecto': f'{solicitud.folio}-E', 'monto': str(monto)}],
+            'sesion': sesion_de_prueba(PROGRAMA),  # RO 9.4.2: sesión del Comité con quórum
         }, format='json'))
         solicitud.refresh_from_db()
         folio_proyecto = solicitud.folio_proyecto
@@ -242,7 +244,7 @@ class Command(BaseCommand):
 
     def pagar(self, api, sid, m, hoy):
         """Soportes → turno (Área Responsable del Programa) → pago (Finanzas) → aviso (Ventanilla)."""
-        for tipo in ('SOLICITUD_CHEQUE', 'RECIBO'):
+        for tipo in ('SOLICITUD_CHEQUE', 'OFICIO_DELEGACION'):
             self.paso(f"M{m['numero']}: soporte {tipo}", api.post(
                 f"/api/ministraciones/{m['id']}/soportes/", {'tipo': tipo, 'archivo': pdf(f'{tipo}.pdf')}, format='multipart'))
         self.paso(f"M{m['numero']}: Área Responsable la turna", api.post(f"/api/ministraciones/{m['id']}/turnar/"))

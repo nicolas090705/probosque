@@ -78,3 +78,8 @@
 .dc-etiqueta { display: block; font-weight: 700; margin-bottom: 6px; }
 .dc-modos { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 10px; }
 .dc-modos label { display: flex; gap: 6px; align-items: center; font-weight: 500; }
+
+/* Ayuda junto a una opción deshabilitada (por qué todavía no se puede) */
+.fo-campos .se-ayuda {
+  color: var(--gris, #666);
+}

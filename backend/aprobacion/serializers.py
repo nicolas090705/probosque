@@ -22,7 +22,7 @@ class ListadoSerializer(serializers.ModelSerializer):
     """Lo que regresa GET /api/listados/: el listado de cada convocatoria."""
     class Meta:
         model = Listado
-        fields = ['convocatoria', 'techo', 'montos', 'aprobado_el', 'comprometido', 'disponible', 'filas']
+        fields = ['convocatoria', 'techo', 'montos', 'aprobado_el', 'comprometido', 'disponible', 'filas', 'sesion']
 
 
 class BorradorListadoSerializer(serializers.Serializer):
@@ -41,6 +41,8 @@ class AprobarListadoSerializer(serializers.Serializer):
     disponible = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=0)
     filas = serializers.ListField(child=serializers.DictField())
     aprobadas = AprobadaSerializer(many=True)
+    # RO 9.4.2: el listado lo aprueba el Comité en sesión con quórum (aprobacion/comite.py)
+    sesion = serializers.DictField()
 
 
 class ImportarListadoSerializer(serializers.Serializer):

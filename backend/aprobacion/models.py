@@ -702,6 +702,9 @@ class Listado(models.Model):
     comprometido = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     disponible = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     filas = models.JSONField(default=list, blank=True)  # foto del listado definitivo
+    # Sesión del Comité que aprobó el listado (RO 9.4.2): fecha, lugar, asistencia y quórum. Con ella se arma el
+    # acta en PDF. La revisa aprobacion/comite.py:revisar_sesion() antes de aprobar.
+    sesion = models.JSONField(default=dict, blank=True)
 
     def __str__(self):
         return f'Listado de {self.convocatoria}'

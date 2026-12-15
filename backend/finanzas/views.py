@@ -12,7 +12,7 @@ from rest_framework.response import Response
 from registro.models import Solicitud
 
 from .models import Ministracion, Reintegro, Sancion, SoporteMinistracion, SoporteReintegro, asignar_esquema, esquemas_de
-from .notificaciones import avisar_pago_disponible, avisar_reintegro
+from .notificaciones import avisar_pago_disponible, avisar_pago_realizado, avisar_reintegro
 from .serializers import (
     AsignarEsquemaSerializer, LevantarSancionSerializer, MinistracionSerializer, RegistrarPagoSerializer,
     RegistrarReintegroSerializer, ReintegroSerializer, SancionSerializer, SubirSoporteSerializer,
@@ -39,7 +39,8 @@ class MinistracionViewSet(viewsets.ReadOnlyModelViewSet):
       POST /api/ministraciones/<id>/soportes/ multipart     → HU-4.1-02 el Área Responsable del Programa adjunta un soporte
       POST /api/ministraciones/<id>/turnar/                 → HU-4.1-02 turna la solicitud de cheque a Finanzas
       POST /api/ministraciones/<id>/pagar/ multipart        → HU-4.1-03 Finanzas registra el cheque o depósito
-      POST /api/ministraciones/<id>/notificar/              → HU-4.1-04 la Ventanilla avisa a la persona"""
+      POST /api/ministraciones/<id>/notificar/              → HU-4.1-04 la Ventanilla avisa a la persona
+      GET  /api/ministraciones/mias/  (con token)           → la persona beneficiaria consulta sus pagos"""
 
     queryset = Ministracion.objects.select_related('solicitud__convocatoria__programa').prefetch_related('soportes')
     serializer_class = MinistracionSerializer
@@ -88,7 +89,15 @@ class MinistracionViewSet(viewsets.ReadOnlyModelViewSet):
         datos.is_valid(raise_exception=True)
         soporte = SoporteMinistracion(ministracion=ministracion, **datos.validated_data)
         validar(soporte)
-        soporte.save()
+        with transaction.atomic():
+            soporte.save()
+            if soporte.tipo == SoporteMinistracion.Tipo.OFICIO_DELEGACION:
+                # La Delegación lo genera desde su pantalla "Oficios de pago"; el Área Responsable lo ve en sus soportes
+                ministracion.solicitud.anotar(
+                    f'La Delegación Regional Forestal {ministracion.solicitud.delegacion} emitió el oficio de solicitud '
+                    f'de pago de la ministración {ministracion.numero} (${ministracion.monto:,.2f}).',
+                    evento='OFICIO_PAGO_EMITIDO',
+                )
         return self.respuesta(ministracion)
 
     @extend_schema(request=None, responses=MinistracionSerializer)
@@ -131,7 +140,27 @@ class MinistracionViewSet(viewsets.ReadOnlyModelViewSet):
                 f'el {ministracion.pagada_el:%d/%m/%Y} (referencia {ministracion.referencia}).',
                 evento='PAGO_REGISTRADO',
             )
-        return self.respuesta(ministracion)
+        # Fuera del atomic: el correo sale solo si el pago ya quedó guardado, y si falla no lo deshace
+        enviado = avisar_pago_realizado(ministracion)
+        if enviado:
+            ministracion.solicitud.anotar('Se avisó por correo a la persona beneficiaria que su pago se realizó.',
+                                          evento='PAGO_AVISADO')
+        respuesta = self.respuesta(ministracion).data
+        respuesta['correo_enviado'] = enviado
+        return Response(respuesta)
+
+    # ---------- Beneficiario: sus pagos ----------
+
+    @extend_schema(responses=MinistracionSerializer(many=True))
+    @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
+    def mias(self, request):
+        """GET /api/ministraciones/mias/ (con token): las ministraciones de la persona, con el comprobante del pago
+        y los documentos de la solicitud de cheque. Igual que /api/reintegros/mios/."""
+        try:
+            solicitud = request.user.beneficiario
+        except ObjectDoesNotExist:
+            raise PermissionDenied('Esta cuenta no está ligada a una solicitud aprobada.')
+        return Response(self.get_serializer(self.get_queryset().filter(solicitud=solicitud), many=True).data)
 
     # ---------- HU-4.1-04 ----------
 

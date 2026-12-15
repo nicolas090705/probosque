@@ -32,6 +32,16 @@ def mes_de(fecha):
     return fecha.strftime('%Y-%m')
 
 
+MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre',
+         'Noviembre', 'Diciembre']
+
+
+def mes_largo(periodo):
+    """'2026-12' → 'Diciembre 2026' (como lo ve el área técnica en el seguimiento)."""
+    anio, mes = periodo.split('-')
+    return f'{MESES[int(mes) - 1]} {anio}'
+
+
 # ---------- HU-3.1-01 · Reportes de cumplimiento ----------
 
 class Reporte(models.Model):
@@ -62,6 +72,11 @@ class Reporte(models.Model):
     def __str__(self):
         cual = self.periodo if self.tipo == self.Tipo.PERIODICO else 'final'
         return f'Reporte {cual} · {self.solicitud}'
+
+    @property
+    def texto(self):
+        """'Diciembre 2026', 'Entregable del concepto aprobado' o 'Informe final de actividades'."""
+        return mes_largo(self.periodo) if self.tipo == self.Tipo.PERIODICO and self.periodo else self.get_tipo_display()
 
     def clean(self):
         if not self.solicitud_id:
@@ -178,8 +193,10 @@ class SoporteReporte(models.Model):
 
 class Inspeccion(models.Model):
     """Evaluación de campo o de gabinete que registra el área técnica para verificar el cumplimiento de las
-    obligaciones intermedias o finales. La evaluación final se documenta con el FO-PB-509-A (Informe final de
-    actividades firmado) y necesita que la persona beneficiaria ya haya enviado su informe final (HU-3.1-01)."""
+    obligaciones intermedias o finales. Cada evaluación es de un reporte que envió la persona beneficiaria:
+      INTERMEDIA: un reporte mensual (o, en MFS, el entregable) que todavía no se evalúa: uno por reporte.
+      FINAL: el informe final, con el FO-PB-509-A (Informe final de actividades firmado). Solo cuando ya se
+             evaluaron todos los demás reportes (los mensuales de cada mes de cumplimiento)."""
 
     class Modalidad(models.TextChoices):
         CAMPO = 'CAMPO', 'De campo'
@@ -194,6 +211,9 @@ class Inspeccion(models.Model):
         NO_CUMPLE = 'NO_CUMPLE', 'No cumple'
 
     solicitud = models.ForeignKey(Solicitud, on_delete=models.PROTECT, related_name='inspecciones')
+    # El reporte que se evaluó (el mes, el entregable o el informe final). Vacío solo en evaluaciones viejas,
+    # anteriores a que se ligaran a un reporte.
+    reporte = models.ForeignKey(Reporte, on_delete=models.PROTECT, null=True, blank=True, related_name='evaluaciones')
     modalidad = models.CharField(max_length=10, choices=Modalidad.choices)
     obligacion = models.CharField(max_length=10, choices=Obligacion.choices)
     fecha = models.DateField(help_text='Día de la visita de campo o de la revisión de gabinete.')
@@ -209,6 +229,13 @@ class Inspeccion(models.Model):
 
     def __str__(self):
         return f'{self.get_modalidad_display()} · {self.get_obligacion_display().lower()} · {self.solicitud}'
+
+    def save(self, *args, **kwargs):
+        # La evaluación final siempre es del informe final. Va en save() y no en clean(): la API corre clean()
+        # sobre una copia (ReglasDelModeloMixin) y lo que se asigne ahí no llega a la base.
+        if self.obligacion == self.Obligacion.FINAL and self.reporte_id is None:
+            self.reporte = Reporte.objects.filter(solicitud_id=self.solicitud_id, tipo=Reporte.Tipo.FINAL).first()
+        super().save(*args, **kwargs)
 
     def clean(self):
         if not self.solicitud_id:
@@ -236,9 +263,25 @@ class Inspeccion(models.Model):
             errores['observaciones'] = 'Explica qué obligación no se cumplió.'
         if self.formato and not es_pdf(self.formato):
             errores['formato'] = 'El formato debe ser un PDF.'
-        if self.obligacion == self.Obligacion.FINAL:
-            if not Reporte.objects.filter(solicitud_id=self.solicitud_id, tipo=Reporte.Tipo.FINAL).exists():
+        if self.reporte_id and self.reporte.solicitud_id != self.solicitud_id:
+            errores['reporte'] = 'Ese reporte es de otra solicitud.'
+        elif self.obligacion == self.Obligacion.INTERMEDIA:
+            # Se evalúa el mes (o el entregable) que subió la persona, uno por uno y una sola vez
+            if self.reporte is None:
+                errores['reporte'] = 'Elige el reporte que evaluaste (el mes que envió la persona beneficiaria).'
+            elif self.reporte.tipo == Reporte.Tipo.FINAL:
+                errores['reporte'] = 'El informe final se registra como evaluación final.'
+            elif Inspeccion.objects.filter(reporte=self.reporte).exclude(pk=self.pk).exists():
+                errores['reporte'] = f'El reporte de {self.reporte.texto} ya está evaluado.'
+        elif self.obligacion == self.Obligacion.FINAL:
+            final = Reporte.objects.filter(solicitud_id=self.solicitud_id, tipo=Reporte.Tipo.FINAL).first()
+            sin_evaluar = [r.texto for r in Reporte.objects.filter(solicitud_id=self.solicitud_id)
+                           .exclude(tipo=Reporte.Tipo.FINAL).filter(evaluaciones__isnull=True)]
+            if final is None:
                 errores['obligacion'] = 'La persona beneficiaria todavía no envía su informe final de actividades.'
+            elif sin_evaluar:
+                errores['obligacion'] = ('La evaluación final va después de evaluar todos los demás reportes. '
+                                         'Falta evaluar: ' + ', '.join(sin_evaluar) + '.')
             elif not self.formato:
                 errores['formato'] = 'Adjunta el FO-PB-509-A (Informe final de actividades) firmado.'
         if errores:

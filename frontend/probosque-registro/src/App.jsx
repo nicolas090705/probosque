@@ -23,6 +23,7 @@ import EntregaPlanta from "./paginas/EntregaPlanta";
 import Ministraciones from "./paginas/Ministraciones";
 import SolicitudesCheque from "./paginas/SolicitudesCheque";
 import Pagos from "./paginas/Pagos";
+import OficiosPago from "./paginas/OficiosPago";
 import PagosDisponibles from "./paginas/PagosDisponibles";
 import Reintegros from "./paginas/Reintegros";
 import Sanciones from "./paginas/Sanciones";
@@ -629,6 +630,7 @@ export default function App() {
               <Route path="/solicitudes-cheque" element={<Protegida roles={[SERVICIOS]}><SolicitudesCheque /></Protegida>} />
               <Route path="/pagos" element={<Protegida roles={[FINANZAS]}><Pagos /></Protegida>} />
               <Route path="/nomina" element={<Protegida roles={[FINANZAS]}><Nomina /></Protegida>} />
+              <Route path="/oficios-pago" element={<Protegida roles={[DELEGACION]}><OficiosPago /></Protegida>} />
               <Route path="/pagos-disponibles" element={<Protegida roles={[DELEGACION]}><PagosDisponibles /></Protegida>} />
               <Route path="/reintegros" element={<Protegida roles={[JURIDICO]}><Reintegros /></Protegida>} />
               <Route path="/sanciones" element={<Protegida roles={[COMITE, COORDINADOR]}><Sanciones /></Protegida>} />

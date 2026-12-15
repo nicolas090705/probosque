@@ -10,7 +10,7 @@ from aprobacion.models import Formalizacion
 from registro.models import Convocatoria, Programa, Solicitud
 from registro.plazos import sumar_dias_habiles
 
-from .models import Reporte, ValePlanta, mes_de, meses_de_cumplimiento, periodos_del_contrato
+from .models import Reporte, ValePlanta, mes_de, mes_largo, meses_de_cumplimiento, periodos_del_contrato
 
 
 def pdf(nombre='archivo.pdf'):
@@ -147,14 +147,25 @@ class ReportesTests(BaseSeguimiento):
 class InspeccionesTests(BaseSeguimiento):
     """HU-3.2-01 · Seguimiento e inspecciones."""
 
-    def registrar(self, obligacion='INTERMEDIA', resultado='CUMPLE', fecha=None, observaciones='', formato=None):
+    def registrar(self, obligacion='INTERMEDIA', resultado='CUMPLE', fecha=None, observaciones='', formato=None,
+                  reporte='primero'):
         datos = {
             'solicitud': self.solicitud.id, 'modalidad': 'GABINETE', 'obligacion': obligacion,
             'fecha': (fecha or self.hoy).isoformat(), 'resultado': resultado, 'observaciones': observaciones,
         }
+        if reporte == 'primero':  # el primer reporte mensual que envió la persona (lo crea si no hay)
+            reporte = self.mensual().id if obligacion == 'INTERMEDIA' else None
+        if reporte:
+            datos['reporte'] = reporte
         if formato:
             datos['formato'] = formato
         return self.client.post('/api/inspecciones/', datos, format='multipart')
+
+    def mensual(self, periodo=None):
+        """Reporte mensual que envió la persona (directo en la base: aquí se prueba la evaluación)."""
+        periodo = periodo or mes_de(self.hoy)
+        return Reporte.objects.get_or_create(solicitud=self.solicitud, tipo='PERIODICO', periodo=periodo,
+                                             defaults={'actividades': 'Recorridos', 'archivo': pdf()})[0]
 
     def test_antes_de_formalizar_no_hay_seguimiento(self):
         r = self.registrar()
@@ -166,6 +177,7 @@ class InspeccionesTests(BaseSeguimiento):
         r = self.registrar()
         self.assertEqual(r.status_code, 201, r.data)
         self.assertEqual(r.data['obligacion_texto'], 'Obligaciones intermedias')
+        self.assertEqual(r.data['reporte_texto'], mes_largo(mes_de(self.hoy)))  # "Diciembre 2026"
         self.assertIn('INSPECCION_REGISTRADA', self.eventos())
         self.assertEqual(len(self.client.get(f'/api/inspecciones/?solicitud={self.solicitud.id}').data), 1)
 
@@ -182,15 +194,39 @@ class InspeccionesTests(BaseSeguimiento):
         self.formalizar()
         r = self.registrar(obligacion='FINAL', formato=pdf('FO-PB-509-A.pdf'))
         self.assertIn('informe final', str(r.data['obligacion']))
-        Reporte.objects.create(solicitud=self.solicitud, tipo='FINAL', actividades='Todo', archivo=pdf())
+        final = Reporte.objects.create(solicitud=self.solicitud, tipo='FINAL', actividades='Todo', archivo=pdf())
         r = self.registrar(obligacion='FINAL')
         self.assertIn('FO-PB-509-A', str(r.data['formato']))
         r = self.registrar(obligacion='FINAL', formato=pdf('FO-PB-509-A.pdf'))
         self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(r.data['reporte'], final.id)  # la final es la del informe final
         # Con el cumplimiento final verificado ya no se registran más evaluaciones
         r = self.registrar()
         self.assertEqual(r.status_code, 400)
         self.assertIn('cumplimiento final', str(r.data))
+
+    def test_solo_se_evalua_un_mes_que_envio_y_una_sola_vez(self):
+        self.formalizar()
+        r = self.registrar(reporte=None)
+        self.assertIn('Elige el reporte', str(r.data['reporte']))
+        diciembre = self.mensual()
+        self.assertEqual(self.registrar(reporte=diciembre.id).status_code, 201)
+        r = self.registrar(reporte=diciembre.id)
+        self.assertIn('ya está evaluado', str(r.data['reporte']))
+        final = Reporte.objects.create(solicitud=self.solicitud, tipo='FINAL', actividades='Todo', archivo=pdf())
+        r = self.registrar(reporte=final.id)
+        self.assertIn('evaluación final', str(r.data['reporte']))
+
+    def test_la_final_va_despues_de_evaluar_todos_los_meses(self):
+        self.formalizar()
+        primero = self.mensual()
+        segundo = self.mensual(mes_de(self.hoy + timedelta(days=32)))
+        Reporte.objects.create(solicitud=self.solicitud, tipo='FINAL', actividades='Todo', archivo=pdf())
+        self.assertEqual(self.registrar(reporte=primero.id).status_code, 201)
+        r = self.registrar(obligacion='FINAL', formato=pdf('FO-PB-509-A.pdf'))
+        self.assertIn(f'Falta evaluar: {segundo.texto}', str(r.data['obligacion']))
+        self.assertEqual(self.registrar(reporte=segundo.id, resultado='NO_CUMPLE', observaciones='Sin fotos').status_code, 201)
+        self.assertEqual(self.registrar(obligacion='FINAL', formato=pdf('FO-PB-509-A.pdf')).status_code, 201)
 
     def test_no_se_editan_las_evaluaciones(self):
         self.formalizar()
@@ -275,8 +311,11 @@ class ManejoForestalSinVisitasDeCampoTests(BaseSeguimiento):
     programa = 'manejo-forestal'
 
     def registrar(self, modalidad):
+        # En MFS lo intermedio que se evalúa es el entregable (no hay reportes mensuales)
+        entregable = Reporte.objects.get_or_create(solicitud=self.solicitud, tipo='ENTREGABLE',
+                                                   defaults={'actividades': 'Bitácora', 'archivo': pdf()})[0]
         return self.client.post('/api/inspecciones/', {
-            'solicitud': self.solicitud.id, 'modalidad': modalidad, 'obligacion': 'INTERMEDIA',
+            'solicitud': self.solicitud.id, 'reporte': entregable.id, 'modalidad': modalidad, 'obligacion': 'INTERMEDIA',
             'fecha': self.hoy.isoformat(), 'resultado': 'CUMPLE',
         }, format='multipart')
 

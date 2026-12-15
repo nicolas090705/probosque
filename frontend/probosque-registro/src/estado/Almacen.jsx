@@ -207,6 +207,8 @@ const reporteDesdeApi = (r) => ({
 const inspeccionDesdeApi = (i) => ({
   id: i.id,
   solicitud: i.solicitud,
+  reporte: i.reporte, // id del reporte evaluado (el mes, el entregable o el informe final)
+  reporteTexto: i.reporte_texto, // "Diciembre 2026"
   modalidad: i.modalidad,
   modalidadTexto: i.modalidad_texto,
   obligacion: i.obligacion,
@@ -295,6 +297,8 @@ function listadoDesdeApi(l) {
     comprometido: numeroONada(l.comprometido),
     disponible: numeroONada(l.disponible),
     filas: l.aprobado_el ? l.filas : undefined,
+    // Sesión del Comité que lo aprobó (RO 9.4.2): con ella se arma el acta en PDF
+    sesion: l.aprobado_el && l.sesion && Object.keys(l.sesion).length ? l.sesion : null,
   };
 }
 
@@ -719,9 +723,10 @@ export function ProveedorAlmacen({ children }) {
       return resumen;
     },
     // { modalidad, obligacion, fecha, resultado, observaciones, formato: File | null }
-    async registrarInspeccion(solicitudId, { modalidad, obligacion, fecha, resultado, observaciones, formato }) {
+    async registrarInspeccion(solicitudId, { reporte, modalidad, obligacion, fecha, resultado, observaciones, formato }) {
       const datos = new FormData();
       datos.append("solicitud", solicitudId);
+      if (reporte) datos.append("reporte", reporte); // la evaluación final no lo manda: es la del informe final
       datos.append("modalidad", modalidad);
       datos.append("obligacion", obligacion);
       datos.append("fecha", fecha);
@@ -795,9 +800,10 @@ export function ProveedorAlmacen({ children }) {
       datos.append("referencia", referencia.trim());
       datos.append("pagada_el", pagadaEl);
       datos.append("comprobante", comprobante);
-      const pagada = ministracionDesdeApi(await pedir(`/ministraciones/${ministracion.id}/pagar/`, { metodo: "POST", datos }));
+      const respuesta = await pedir(`/ministraciones/${ministracion.id}/pagar/`, { metodo: "POST", datos });
       actualizar(await pedir(`/solicitudes/${ministracion.solicitud}/`));
-      return pagada;
+      // Django avisa a la persona por correo en automático; correoEnviado dice si salió
+      return { ...ministracionDesdeApi(respuesta), correoEnviado: respuesta.correo_enviado };
     },
     // Ventanilla · HU-4.1-04: Django manda el correo a la persona beneficiaria
     async notificarPago(ministracion) {
@@ -865,6 +871,10 @@ export function ProveedorAlmacen({ children }) {
       actualizar(await pedir(`/solicitudes/${solicitudId}/`));
       return { ...reintegroDesdeApi(respuesta), correoEnviado: respuesta.correo_enviado };
     },
+    // Beneficiario: sus ministraciones (pagadas y por pagar) con comprobante y documentos (con el token de su cuenta)
+    async leerMisPagos() {
+      return (await pedir("/ministraciones/mias/", { conToken: true })).map(ministracionDesdeApi);
+    },
     // Beneficiario · HU-4.2-02: sus requerimientos de reintegro (con el token de su cuenta)
     async leerMisReintegros() {
       return (await pedir("/reintegros/mios/", { conToken: true })).map(reintegroDesdeApi);
@@ -898,6 +908,9 @@ export function ProveedorAlmacen({ children }) {
       ponerListado(respuesta.listado);
       return { sinCorreo: respuesta.sin_correo };
     },
+
+    // RO 9.4.1 · Quiénes integran el Comité del programa y cuántos dan quórum (para la lista de asistencia)
+    leerComite: (programa) => pedir(`/listados/comite/?programa=${encodeURIComponent(programa)}`),
 
     // Reabrir: el listado vuelve a borrador y las beneficiarias regresan a "Jurídico favorable"
     async reabrirListado(convocatoriaId) {

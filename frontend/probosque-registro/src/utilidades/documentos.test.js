@@ -3,7 +3,12 @@ import { formularioDePrograma } from "../datos/camposFormulario";
 import { delegacionDeMunicipio, MUNICIPIOS, MUNICIPIOS_POR_DELEGACION } from "../datos/municipios";
 import { DELEGACIONES } from "../datos/catalogos";
 import { CUENTAS_DEMO, ROLES, seccionesDe } from "../datos/usuarios";
-import { acuseDe, contratoDe, contratoFirmadoDe, dictamenDe, registroDatosDe, segundaPersonaDe } from "./documentos";
+import {
+  acuseDe, actaSesionComiteDe, actaVerificacionDe, certificadoDe, constanciaCierreDe, contratoDe, contratoFirmadoDe, diagnosticoTecnicoDe,
+  dictamenDe, dictamenTecnicoRhfDe, firmaElectronica, informeCierreDe, oficioSolicitudPagoDe, reciboMinistracionDe, registroDatosDe,
+  reporteCumplimientoDe, segundaPersonaDe, solicitudChequeDe, valePlantaDe,
+} from "./documentos";
+import { FIRMAS_CERTIFICADO } from "./cierre";
 
 const respuestas = {
   nombres: "María",
@@ -98,7 +103,7 @@ describe("pantallas por rol", () => {
 
   it("cada rol ve únicamente sus pantallas de trabajo", () => {
     expect(rutas({ rol: ROLES.SOLICITANTE })).toEqual(["/", "/estatus"]);
-    expect(rutas({ rol: ROLES.DELEGACION })).toEqual(["/", "/recepcion", "/diagnostico", "/pagos-disponibles", "/verificacion-final", "/expedientes"]);
+    expect(rutas({ rol: ROLES.DELEGACION })).toEqual(["/", "/recepcion", "/diagnostico", "/oficios-pago", "/pagos-disponibles", "/verificacion-final", "/expedientes"]);
     expect(rutas({ rol: ROLES.JURIDICO })).toEqual(["/", "/dictamenes", "/resultados", "/contratos", "/reintegros", "/expedientes"]);
     expect(rutas({ rol: ROLES.COMITE })).toEqual(["/", "/listados", "/resultados", "/adhesion", "/formalizacion", "/beneficiarios", "/ministraciones", "/sanciones", "/cierre", "/padron", "/certificados", "/expedientes"]);
     // El Coordinador ve lo mismo que el Comité; además aprueba el listado definitivo (en Listados.jsx)
@@ -136,10 +141,22 @@ describe("contrato de adhesión firmado por el Comité", () => {
     expect(borrador.firmas.at(-1)).toBe("PROBOSQUE · Comité de Admisión y Seguimiento");
   });
 
-  it("Restauración conserva su firmante aunque llegue firmaComite", () => {
+  it("Restauración conserva su firmante y también lo firma al generarlo", () => {
     const rhf = contratoDe({ solicitud, convocatoria, resultado, contrato, conValidacion: false, firmaComite: "2026-12-09T16:30:00Z" });
-    expect(rhf.firmas.at(-1)).toBe("PROBOSQUE · Dirección de Restauración y Fomento Forestal");
-    expect(rhf.pie).not.toMatch(/firmado electrónicamente/);
+    expect(rhf.firmas.at(-1).texto).toBe("PROBOSQUE · Dirección de Restauración y Fomento Forestal");
+    expect(rhf.firmas.at(-1).sello).toMatch(/^Firmado electrónicamente\n9 de diciembre de 2026/);
+    expect(rhf.firmas[0]).toBe("Persona beneficiaria"); // firma en papel en la Delegación
+  });
+
+  it("la Unidad Jurídica firma el contrato que validó", () => {
+    const validado = contratoDe({ solicitud, convocatoria: mfs, resultado, contrato: { ...contrato, validadoEl: "2026-12-10" } });
+    const juridica = validado.firmas.find((f) => typeof f === "object");
+    expect(juridica.texto).toBe("Unidad Jurídica · elaboró y validó");
+    expect(juridica.sello).toBe("Firmado electrónicamente\n10 de diciembre de 2026");
+    expect(validado.firmas.at(-1)).toBe("PROBOSQUE · Comité de Admisión y Seguimiento"); // el Comité firma al enviarlo
+    // El proyecto que todavía no valida también sale firmado por quien lo elaboró
+    const proyecto = contratoDe({ solicitud, convocatoria: mfs, resultado, contrato: { ...contrato, generadoEl: "2026-12-08" } });
+    expect(proyecto.firmas.find((f) => typeof f === "object").texto).toBe("Unidad Jurídica · elaboró (proyecto sin validar)");
   });
 });
 
@@ -182,5 +199,115 @@ describe("contrato firmado en línea (HU-2.8-01)", () => {
     expect(doc.firmas[1].texto).toBe("Segunda persona beneficiaria · Juan Pérez");
     expect(doc.firmas[1].sello).toContain("Firmado electrónicamente");
     expect(doc.pie).toContain("todas las partes");
+  });
+});
+
+describe("cada documento lo firma electrónicamente el rol que lo genera", () => {
+  const firmadas = (doc) => doc.firmas.filter((f) => typeof f === "object").map((f) => f.texto);
+  const SELLO = /^Firmado electrónicamente\n/;
+  const m = { numero: 1, folioProyecto: "RHF-2026-P001", folio: "RHF-2026-0002", esquema: "70% y 30%", monto: 1000 };
+  const fila = { folioProyecto: "RHF-2026-P001", folio: "RHF-2026-0002", programa: "restauracion", ejercicio: "2026", monto: 1000 };
+
+  it("una fecha sin hora no se recorre al día anterior y una fecha con hora lleva la hora", () => {
+    expect(firmaElectronica("Ventanilla", "2026-12-15").sello).toBe("Firmado electrónicamente\n15 de diciembre de 2026");
+    expect(firmaElectronica("Ventanilla", "2026-12-15T17:05:00Z").sello).toMatch(/15 de diciembre de 2026.*\d{2}:\d{2}/);
+    expect(firmaElectronica("Ventanilla").sello).toMatch(SELLO); // sin fecha: la de ahora
+  });
+
+  it.each([
+    ["acuse", acuseDe({ solicitud, convocatoria, campos }), "Ventanilla · Delegación Regional Forestal Amecameca"],
+    ["dictamen jurídico", dictamenDe({ solicitud, convocatoria, campos, dictamen: { resultado: "FAVORABLE", fecha: "2026-12-01" } }),
+      "Unidad Jurídica, de Igualdad de Género y Erradicación de la Violencia"],
+    ["diagnóstico", diagnosticoTecnicoDe({ solicitud, convocatoria, diagnostico: { tecnico: "Ing. Laura Pérez", registrado_el: "2026-12-01" } }),
+      "Ing. Laura Pérez\nPersonal técnico de la Delegación Regional Forestal"],
+    ["dictamen técnico", dictamenTecnicoRhfDe({ solicitud, convocatoria, dictamen: { resultado: "FAVORABLE", fecha: "2026-12-02" } }),
+      "Área Técnica del Programa"],
+    ["vale de planta", valePlantaDe({ solicitud, convocatoria, vale: { numero: "VP-1", emitidoEl: "2026-12-03", cantidad: 10 } }),
+      "Responsable de entrega de planta"],
+    ["solicitud de cheque", solicitudChequeDe({ ministracion: m, solicitud, convocatoria, nombre: "Ejido", hoy: "2026-12-04" }),
+      "Área Responsable del Programa"],
+    ["oficio de solicitud de pago", oficioSolicitudPagoDe({ ministracion: m, solicitud, convocatoria, nombre: "Ejido",
+      delegacion: "Toluca", numeroOficio: "DRF-TOL/OP-1", hoy: "2026-12-04" }), "Delegación Regional Forestal Toluca"],
+    ["recibo", reciboMinistracionDe({ ministracion: m, solicitud, convocatoria, nombre: "Ejido", hoy: "2026-12-04" }),
+      "Área Responsable del Programa · elaboró"],
+    ["reporte", reporteCumplimientoDe({ solicitud: { folio: "X", nombres: "Ana" }, tipo: "PERIODICO", periodoTexto: "dic 2026", actividades: "a", hoy: "2026-12-05" }),
+      "Ana"],
+    ["acta de verificación", actaVerificacionDe({ solicitud, convocatoria, fila,
+      verificacion: { firmante: "Ing. Pérez", cargo: "Delegación", fecha: "2026-12-06", compromisos: [], sello: "abc" } }), "Ing. Pérez\nDelegación"],
+    ["constancia de cierre", constanciaCierreDe({ solicitud, convocatoria, fila, cierre: { cerradoEl: "2026-12-07" }, expediente: [] }),
+      "Instancia Ejecutora del programa"],
+    ["informe de cierre", informeCierreDe([], "2026-12-08"), "Instancia Ejecutora"],
+    ["certificado", certificadoDe({ solicitud, convocatoria, fila, certificado: { numero: "CG-1", generadoEl: "2026-12-09" }, firmas: FIRMAS_CERTIFICADO }),
+      "Titular de la Instancia Ejecutora del programa"],
+  ])("%s", (_, documento, quien) => {
+    expect(firmadas(documento)).toEqual([quien]);
+    expect(documento.firmas.find((f) => typeof f === "object").sello).toMatch(SELLO);
+  });
+
+  it("las demás partes quedan con su renglón para firmar", () => {
+    const vale = valePlantaDe({ solicitud, convocatoria, vale: { numero: "VP-1", emitidoEl: "2026-12-03", cantidad: 10 } });
+    expect(vale.firmas[1]).toBe("Persona beneficiaria");
+    const certificado = certificadoDe({ solicitud, convocatoria, fila, certificado: { numero: "CG-1", generadoEl: "2026-12-09" }, firmas: FIRMAS_CERTIFICADO });
+    expect(certificado.firmas[0]).toBe("Director(a) General de PROBOSQUE"); // se recaba al formalizarlo (HU-5.5-01)
+  });
+});
+
+describe("acta de la sesión del Comité (RO 9.4.2)", () => {
+  const sesion = {
+    numero: "Primera Sesión Ordinaria 2026", tipo: "ORDINARIA", modalidad: "PRESENCIAL", lugar: "Metepec",
+    fecha: "2026-12-14", hora: "10:00", convocada_el: "2026-12-08",
+    organo: "Comité de Admisión y Seguimiento del Programa Restauración Hidrológico-Forestal", numeral: "RO RHF 9.4",
+    quorum: { presentes: 5, base: 7, requerido: 4 },
+    asistentes: [
+      { clave: "PRESIDENCIA", nombre: "Ana Ruiz", suplente: true, cargo: "Presidencia · SECAMPO", calidad: "VOZ_Y_VOTO" },
+      { clave: "SECRETARIA", nombre: "Luis Mora", suplente: false, cargo: "Secretaría Técnica · PROBOSQUE", calidad: "VOZ_Y_VOTO" },
+      { clave: "VOCAL_1", nombre: "Eva Paz", suplente: false, cargo: "Vocal · CONAFOR", calidad: "VOZ_Y_VOTO" },
+      { clave: "OIC", nombre: "Raúl Gil", suplente: false, cargo: "Invitado · Órgano Interno de Control", calidad: "SOLO_VOZ" },
+    ],
+    otros: [{ nombre: "Juan Soto", cargo: "Asesor" }],
+  };
+  const listado = {
+    techo: "50000", comprometido: 20000, disponible: 30000, aprobadoEl: "2026-12-14", sesion,
+    filas: [
+      { folio: "RHF-2026-0001", folioProyecto: "RHF-2026-P001", nombre: "Ejido Uno", monto: 20000, resultado: "APROBADA" },
+      { folio: "RHF-2026-0002", folioProyecto: "", nombre: "Ejido Dos", monto: 40000, resultado: "ESPERA" },
+    ],
+  };
+  const acta = actaSesionComiteDe({
+    convocatoria: { id: 5, programa: "restauracion", fechaApertura: "2026-01-01" },
+    listado,
+    rechazadas: [{ folio: "RHF-2026-0003", nombre: "Ejido Tres" }],
+  });
+
+  it("constata la sesión, la asistencia y el quórum", () => {
+    expect(acta.folio).toBe("Primera Sesión Ordinaria 2026");
+    expect(textoDe(acta)).toContain("Ana Ruiz (suplente)");
+    expect(textoDe(acta)).toContain("Asiste también: Juan Soto, Asesor");
+    expect(textoDe(acta)).toContain("con la asistencia de 5 de las 7 personas integrantes");
+  });
+
+  it("registra los acuerdos con las listas de beneficiarias, espera y no factibles", () => {
+    const acuerdos = acta.secciones.find((s) => s.titulo === "Acuerdos").parrafos.join(" ");
+    expect(acuerdos).toContain("con 1 solicitud(es)");
+    expect(acuerdos).toContain("lista de espera con 1");
+    expect(acuerdos).toContain("1 solicitud(es) no factible(s)");
+    expect(acta.secciones.find((s) => s.titulo === "Lista de personas beneficiarias").filas[0][0]).toBe("RHF-2026-P001");
+  });
+
+  it("la Secretaría Técnica la firma electrónicamente y quienes tienen voto firman en su renglón", () => {
+    expect(acta.firmas[0].texto).toBe("Luis Mora\nSecretaría Técnica");
+    expect(acta.firmas[0].sello).toBe("Firmado electrónicamente\n14 de diciembre de 2026");
+    expect(acta.firmas.slice(1)).toEqual(["Ana Ruiz (suplente)\nPresidencia", "Eva Paz\nVocal: CONAFOR"]);
+  });
+});
+
+describe("oficio de solicitud de pago de la Delegación", () => {
+  it("cita el numeral de las RO de cada ministración", () => {
+    const base = { solicitud: { programa: "restauracion" }, convocatoria: { programa: "restauracion" }, nombre: "Ejido",
+      delegacion: "Toluca", hoy: "2026-12-04" };
+    const m = { folioProyecto: "P-1", folio: "RHF-1", numero: 1, deTotal: 2, esquema: "70/30", monto: 100 };
+    const texto = (d) => JSON.stringify(d.secciones);
+    expect(texto(oficioSolicitudPagoDe({ ...base, ministracion: m }))).toMatch(/10\.1 inciso l\)/);
+    expect(texto(oficioSolicitudPagoDe({ ...base, ministracion: { ...m, numero: 2 } }))).toMatch(/10\.1 inciso o\)/);
   });
 });

@@ -71,12 +71,12 @@ class ApiRegistroTests(APITestCase):
         shutil.rmtree(MEDIA_PRUEBAS, ignore_errors=True)
         super().tearDownClass()
 
-    def publicar_convocatoria(self):
+    def publicar_convocatoria(self, programa='guardabosques', apertura=-1, clausura=30):
         hoy = timezone.localdate()
         return self.client.post('/api/convocatorias/', {
-            'programa': 'guardabosques',
-            'fecha_apertura': (hoy - timedelta(days=1)).isoformat(),
-            'fecha_clausura': (hoy + timedelta(days=30)).isoformat(),
+            'programa': programa,
+            'fecha_apertura': (hoy + timedelta(days=apertura)).isoformat(),
+            'fecha_clausura': (hoy + timedelta(days=clausura)).isoformat(),
             'archivo_convocatoria': SimpleUploadedFile(
                 'convocatoria.pdf', b'%PDF-1.4', content_type='application/pdf',
             ),
@@ -101,6 +101,16 @@ class ApiRegistroTests(APITestCase):
         r = self.client.get('/api/convocatorias/?programa=guardabosques')
         self.assertEqual(len(r.data), 1)
         self.assertEqual(self.client.get('/api/convocatorias/?programa=plantaciones').data, [])
+
+    def test_una_sola_convocatoria_vigente_por_programa(self):
+        self.assertEqual(self.publicar_convocatoria().status_code, 201)
+        r = self.publicar_convocatoria()  # mismo programa, periodos encimados
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('Ya hay una convocatoria abierta de Guardabosques', str(r.data))
+        r = self.publicar_convocatoria(apertura=10, clausura=60)  # próxima, pero abre antes de que cierre la vigente
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.publicar_convocatoria(programa='plantaciones').status_code, 201)  # otro programa sí
+        self.assertEqual(self.publicar_convocatoria(apertura=31, clausura=90).status_code, 201)  # la siguiente, sí
 
     def test_publicar_requiere_archivo_de_convocatoria(self):
         hoy = timezone.localdate()
@@ -169,7 +179,9 @@ class ApiRegistroTests(APITestCase):
     )
 
     def nueva_solicitud_api(self):
-        convocatoria_id = self.publicar_convocatoria().data['id']
+        # Una sola convocatoria vigente por programa: si ya se publicó en esta prueba, se reutiliza
+        vigente = Convocatoria.objects.filter(programa__clave='guardabosques').first()
+        convocatoria_id = vigente.id if vigente else self.publicar_convocatoria().data['id']
         datos = self.datos_solicitud(convocatoria_id)
         del datos['ubicacion']  # la ubicación debe salir del polígono
         return self.client.post('/api/solicitudes/', datos, format='json').data['id']

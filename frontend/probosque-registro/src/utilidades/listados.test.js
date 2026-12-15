@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asignarPresupuesto, folioProyecto, ordenCronologico, ordenPrioridad, RESULTADO } from "./listados";
+import { asignarPresupuesto, folioProyecto, ordenCronologico, ordenPrioridad, quorumDe, RESULTADO } from "./listados";
 
 describe("asignarPresupuesto", () => {
   it("aprueba en orden y va restando del techo presupuestal", () => {
@@ -127,5 +127,44 @@ describe("factiblesTardias", () => {
     const preliminar = [{ id: 7 }, { id: 3 }, { id: 9 }];
     expect(factiblesTardias(preliminar, [{ id: 3, resultado: "APROBADA" }]).map((s) => s.id)).toEqual([7, 9]);
     expect(factiblesTardias(preliminar)).toHaveLength(3);
+  });
+});
+
+describe("quórum de la sesión del Comité (RO 9.4.2)", () => {
+  const comite = {
+    integrantes: [
+      { clave: "PRESIDENCIA", cargo: "Presidencia · SECAMPO", cuenta_quorum: true },
+      { clave: "SECRETARIA", cargo: "Secretaría Técnica · PROBOSQUE", cuenta_quorum: true },
+      { clave: "VOCAL_1", cargo: "Vocal · CONAFOR", cuenta_quorum: true },
+      { clave: "VOCAL_2", cargo: "Vocal · SEMARNAT", cuenta_quorum: true },
+      { clave: "OIC", cargo: "Invitado · Órgano Interno de Control", cuenta_quorum: false },
+    ],
+    obligatorios: ["PRESIDENCIA", "SECRETARIA", "OIC"],
+    minimo_presentes: "todos",
+    base_quorum: 4,
+    quorum: 3,
+  };
+  const asistieron = (...claves) => Object.fromEntries(claves.map((c) => [c, { asistio: true }]));
+
+  it("hay quórum con la mitad más uno y las presencias obligatorias", () => {
+    expect(quorumDe(comite, asistieron("PRESIDENCIA", "SECRETARIA", "VOCAL_1", "OIC")).hay).toBe(true);
+  });
+
+  it("los invitados no cuentan para la mitad más uno", () => {
+    const q = quorumDe(comite, asistieron("PRESIDENCIA", "SECRETARIA", "OIC"));
+    expect([q.presentes, q.hay]).toEqual([2, false]);
+  });
+
+  it("dice a quién le falta estar presente", () => {
+    expect(quorumDe(comite, asistieron("PRESIDENCIA", "VOCAL_1", "VOCAL_2")).faltan).toEqual([
+      "Secretaría Técnica",
+      "Órgano Interno de Control",
+    ]);
+  });
+
+  it("en Guardabosques basta la Presidencia o la Secretaría Técnica", () => {
+    const peg = { ...comite, obligatorios: ["PRESIDENCIA", "SECRETARIA"], minimo_presentes: "alguno" };
+    expect(quorumDe(peg, asistieron("SECRETARIA", "VOCAL_1", "VOCAL_2")).hay).toBe(true);
+    expect(quorumDe(peg, asistieron("VOCAL_1", "VOCAL_2")).faltan).toEqual(["Presidencia", "Secretaría Técnica"]);
   });
 });

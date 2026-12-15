@@ -28,7 +28,7 @@ class MinistracionesMfsTests(BaseFinanzas):
 
     def test_nucleo_agrario_entrega_el_contrato_de_servicios_tecnicos_en_la_primera(self):
         self.subir(self.primera.id, 'SOLICITUD_CHEQUE')
-        self.subir(self.primera.id, 'RECIBO')
+        self.subir(self.primera.id, 'OFICIO_DELEGACION')
         self.assertIn('prestación de servicios técnicos', str(self.pendientes(self.primera)))
         self.subir(self.primera.id, 'CONTRATO_SERVICIOS')
         self.assertEqual(self.pendientes(self.primera), [])
@@ -38,10 +38,10 @@ class MinistracionesMfsTests(BaseFinanzas):
         self.assertEqual(self.preparar(self.primera.id).status_code, 200)
 
     def test_la_segunda_usa_el_entregable_que_envio_la_persona(self):
-        self.preparar(self.primera.id, ('SOLICITUD_CHEQUE', 'RECIBO', 'CONTRATO_SERVICIOS'))
+        self.preparar(self.primera.id, ('SOLICITUD_CHEQUE', 'OFICIO_DELEGACION', 'CONTRATO_SERVICIOS'))
         self.assertEqual(self.pagar(self.primera.id).status_code, 200)
         self.subir(self.segunda.id, 'SOLICITUD_CHEQUE')
-        self.subir(self.segunda.id, 'RECIBO')
+        self.subir(self.segunda.id, 'OFICIO_DELEGACION')
         self.assertIn('Entregable', str(self.pendientes(self.segunda)))
         Reporte.objects.create(solicitud=self.solicitud, tipo=Reporte.Tipo.ENTREGABLE, actividades='Bitácora del PMF',
                                archivo=pdf('bitacora.pdf'))

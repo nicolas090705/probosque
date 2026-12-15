@@ -6,7 +6,7 @@ import { nombreSolicitante } from "../utilidades/resultados";
 import {
   ETIQUETA_MINISTRACION, TIPOS_SOPORTE, TONO_MINISTRACION, clabeCorta, nombreMinistracion, validarSoporte,
 } from "../utilidades/finanzas";
-import { reciboMinistracionDe, solicitudChequeDe } from "../utilidades/documentos";
+import { solicitudChequeDe } from "../utilidades/documentos";
 import { pdfComoArchivo } from "../utilidades/pdf";
 import { fechaLarga, hoyISO, pesos } from "../utilidades/reglas";
 import "./Listados.css";
@@ -186,8 +186,9 @@ function Expediente({ ministracion: m, datos, onCerrar, onCambio }) {
     });
   };
 
-  // Los dos soportes de siempre los arma el sistema con los datos del expediente (sin redactar ni escanear)
-  const GENERABLES = { SOLICITUD_CHEQUE: solicitudChequeDe, RECIBO: reciboMinistracionDe };
+  // La solicitud de cheque la arma el sistema con los datos del expediente (sin redactar ni escanear). El oficio de
+  // la Delegación Regional no: lo emite la Delegación y el Área Responsable lo adjunta abajo
+  const GENERABLES = { SOLICITUD_CHEQUE: solicitudChequeDe };
   const faltanGenerar = Object.keys(GENERABLES).filter((t) => !m.soportes.some((s) => s.tipo === t));
   const generar = () =>
     trabajar(async () => {
@@ -272,6 +273,12 @@ function Expediente({ ministracion: m, datos, onCerrar, onCambio }) {
         </p>
       ) : (
         <>
+          {datos.programa !== "guardabosques" && !m.soportes.some((s) => s.tipo === "OFICIO_DELEGACION") && (
+            <p className="app-aviso" role="status">
+              Falta el oficio de solicitud de pago de la Delegación Regional Forestal {datos.solicitud?.delegacion}. La
+              Delegación lo emite en su pantalla "Oficios de pago" y aparece aquí en automático.
+            </p>
+          )}
           {faltanGenerar.length > 0 && (
             <div className="fi-generar">
               <p className="fo-nota">
@@ -290,7 +297,10 @@ function Expediente({ ministracion: m, datos, onCerrar, onCambio }) {
                 <label htmlFor="sc-tipo">Documento</label>
                 <select id="sc-tipo" value={tipo} onChange={(e) => setTipo(e.target.value)} aria-invalid={Boolean(errores.tipo)}>
                   <option value="">Elige...</option>
-                  {Object.entries(TIPOS_SOPORTE).map(([valor, texto]) => <option key={valor} value={valor}>{texto}</option>)}
+                  {/* El oficio no se adjunta aquí: lo emite la Delegación en su pantalla "Oficios de pago" */}
+                  {Object.entries(TIPOS_SOPORTE)
+                    .filter(([valor]) => valor !== "OFICIO_DELEGACION")
+                    .map(([valor, texto]) => <option key={valor} value={valor}>{texto}</option>)}
                 </select>
                 {errores.tipo && <small className="fo-error">{errores.tipo}</small>}
               </div>

@@ -18,7 +18,9 @@ export const TONO_MINISTRACION = { PROGRAMADA: "app-etiqueta--cerrada", EN_TRAMI
 // Igual que SoporteMinistracion.Tipo en Django
 export const TIPOS_SOPORTE = {
   SOLICITUD_CHEQUE: "Solicitud de cheque o de transferencia",
-  RECIBO: "Recibo firmado por la persona beneficiaria",
+  // Lo piden todas las RO menos Guardabosques; lo emite la Delegación Regional y aquí solo se adjunta
+  OFICIO_DELEGACION: "Oficio de solicitud de pago de la Delegación Regional Forestal",
+  RECIBO: "Recibo firmado por la persona beneficiaria", // opcional: ninguna RO lo pide antes del pago
   ENTREGABLE: "Entregable de la ministración",
   CONTRATO_SERVICIOS: "Contrato de prestación de servicios técnicos firmado y sellado", // MFS, núcleos agrarios
   OTRO: "Otro soporte",

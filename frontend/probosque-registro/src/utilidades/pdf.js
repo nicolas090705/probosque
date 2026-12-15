@@ -98,25 +98,27 @@ async function construirPdf(documento) {
     }
   }
 
-  // Firmas, una al lado de otra
-  if (documento.firmas?.length) {
-    const columna = util / documento.firmas.length;
+  // Firmas, una al lado de otra, en filas de hasta 3 (el acta del Comité lleva muchas)
+  const POR_FILA = 3;
+  const firmas = documento.firmas ?? [];
+  for (let inicio = 0; inicio < firmas.length; inicio += POR_FILA) {
+    const fila = firmas.slice(inicio, inicio + POR_FILA);
+    const columna = util / fila.length;
     // Un sello de varias líneas (fecha, huella) necesita más espacio arriba del renglón
     pdf.setFont("helvetica", "bold");
     pdf.setFontSize(8.5);
-    const lineasSello = Math.max(0, ...documento.firmas.map((f) => (f.sello ? pdf.splitTextToSize(f.sello, columna - 24).length : 0)));
+    const lineasSello = Math.max(0, ...fila.map((f) => (f.sello ? pdf.splitTextToSize(f.sello, columna - 24).length : 0)));
     const extra = Math.max(0, lineasSello - 3) * 10;
-    reservar(72 + extra); // espacio para firmar + renglón + nombre
+    pdf.setFont("helvetica", "normal");
+    const textos = fila.map((f) => pdf.splitTextToSize(typeof f === "string" ? f : f.texto, columna - 24));
+    const lineasTexto = Math.max(...textos.map((l) => l.length));
+    reservar(72 + extra + (lineasTexto - 1) * 10); // espacio para firmar + renglón + nombre
     y += 48 + extra;
-    documento.firmas.forEach((firma, i) => {
+    fila.forEach((firma, i) => {
       const x = MARGEN + columna * i;
       pdf.setDrawColor(...TINTA);
       pdf.setLineWidth(0.7);
       pdf.line(x + 12, y, x + columna - 12, y);
-      pdf.setFont("helvetica", "normal");
-      pdf.setFontSize(8.5);
-      pdf.setTextColor(...GRIS);
-      const texto = typeof firma === "string" ? firma : firma.texto;
       if (firma.sello) {
         // Firma electrónica: sello en verde encima del renglón, donde iría la firma a mano
         pdf.setFont("helvetica", "bold");
@@ -124,11 +126,13 @@ async function construirPdf(documento) {
         pdf.setTextColor(...VERDE);
         const lineas = pdf.splitTextToSize(firma.sello, columna - 24);
         pdf.text(lineas, x + columna / 2, y - 8 - (lineas.length - 1) * 10, { align: "center" });
-        pdf.setFont("helvetica", "normal");
-        pdf.setTextColor(...GRIS);
       }
-      pdf.text(pdf.splitTextToSize(texto, columna - 24), x + columna / 2, y + 12, { align: "center" });
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(8.5);
+      pdf.setTextColor(...GRIS);
+      pdf.text(textos[i], x + columna / 2, y + 12, { align: "center" });
     });
+    y += 12 + lineasTexto * 10; // la siguiente fila empieza debajo del nombre más largo
   }
 
   // Pie y número de página en todas las hojas
