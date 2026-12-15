@@ -25,7 +25,7 @@ export function mensajeDeError(datos) {
 //   El token se manda solo donde hace falta: el resto de la API es abierta (decisión del equipo).
 export async function pedir(ruta, { metodo = "GET", datos, conToken = false } = {}) {
   const opciones = { method: metodo, headers: {} };
-  const token = conToken && localStorage.getItem("probosque.token");
+  const token = conToken && sessionStorage.getItem("probosque.token");
   if (token) opciones.headers.Authorization = `Token ${token}`; // como req.headers.authorization en Express
   if (datos instanceof FormData) {
     opciones.body = datos; // el navegador arma el multipart/form-data y su encabezado

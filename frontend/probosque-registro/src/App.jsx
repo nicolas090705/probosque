@@ -2,7 +2,7 @@ import { useState } from "react";
 import { HashRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ESTADOS, ESTADO_CORTO, ETIQUETA_ESTADO, TONO_ESTADO, nombrePrograma, normalizarProgramaId } from "./datos/catalogos";
 import { camposDeConvocatoria, etiquetaCompleta, formatearRespuesta, formularioDePrograma } from "./datos/camposFormulario";
-import { ROLES, ROLES_EXPEDIENTE, descripcionDeUsuario, seccionesDe } from "./datos/usuarios";
+import { INICIO_DE_ROL, ROLES, ROLES_EXPEDIENTE, descripcionDeUsuario, seccionesDe } from "./datos/usuarios";
 import { ProveedorAlmacen, useAlmacen } from "./estado/Almacen";
 import { ProveedorSesion, useSesion } from "./estado/Sesion";
 import EnlaceUbicacion from "./componentes/EnlaceUbicacion";
@@ -66,6 +66,11 @@ function Protegida({ roles, children }) {
         <p className="app-vacio">
           Esta pantalla no corresponde a tu cuenta ({descripcionDeUsuario(usuario)}). Usa las secciones de la
           barra superior o cierra sesión para entrar con otra cuenta.
+        </p>
+        <p>
+          <Link className="app-boton app-boton--primario" to={INICIO_DE_ROL[usuario.rol]} replace>
+            Ir a mi inicio
+          </Link>
         </p>
       </div>
     );
@@ -548,7 +553,7 @@ function Navegacion() {
               className="app-enlace"
               onClick={() => {
                 salir();
-                navegar("/");
+                navegar("/", { replace: true });
               }}
             >
               Cerrar sesión
