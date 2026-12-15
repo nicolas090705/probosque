@@ -4,7 +4,7 @@ import { ETIQUETA_ESTADO, nombreConcepto } from "../datos/catalogos";
 import { useAlmacen } from "../estado/Almacen";
 import { useSesion } from "../estado/Sesion";
 import { carpetasDe, veExpedienteCompleto } from "../utilidades/carpetas";
-import { valePlantaDe } from "../utilidades/documentos";
+import { fechaHora, valePlantaDe } from "../utilidades/documentos";
 import { descargarPdf } from "../utilidades/pdf";
 import { fechaLarga, pesos } from "../utilidades/reglas";
 import { nombreSolicitante } from "../utilidades/resultados";
@@ -70,6 +70,7 @@ export default function Expediente() {
       almacen.diagnosticoDe(id),
       almacen.soportesDeFormalizacion(id), // datos bancarios (HU-2.9-01)
       almacen.leerValesPlanta(), // vales de planta (HU-3.3-01)
+      almacen.firmaContratoDe(id), // firma en línea del contrato (HU-2.8-01)
     ]).then((r) => {
       if (!vigente) return;
       const valor = (i, otro) => (r[i].status === "fulfilled" ? r[i].value : otro);
@@ -81,6 +82,7 @@ export default function Expediente() {
         diagnostico: valor(4, {})?.diagnostico ?? null,
         cuenta: valor(5, null),
         vales: valor(6, []).filter((v) => v.solicitud === id),
+        firma: valor(7, null),
       });
       setActualizadoEn(new Date());
     });
@@ -141,7 +143,7 @@ export default function Expediente() {
           </tbody>
         </table>
       )}
-      {(d.tipo === "JURIDICO" || solicitud.programa === "restauracion") && (
+      {(d.tipo === "JURIDICO" || ["restauracion", "plantaciones"].includes(solicitud.programa)) && (
         <p>
           📄 <Link to={d.tipo === "TECNICO" ? `/documento/dictamen-tecnico/${solicitud.folio}` : `/dictamen/${solicitud.folio}`}>
             Ver el dictamen en PDF
@@ -219,7 +221,18 @@ export default function Expediente() {
         </dd>
         <dt>Contrato de adhesión enviado (Comité)</dt>
         <dd>{envio ? `${fechaLarga(envio.fecha)} · ${envio.nota}` : "Sin enviar"}</dd>
-        <dt>Firma y formalización (en papel, RO 10.1 k)</dt>
+        {e.firma?.firmadoEl && (
+          <>
+            <dt>Firma en línea de la persona beneficiaria</dt>
+            <dd>
+              Firmado el {fechaHora(e.firma.firmadoEl)} ·{" "}
+              📄 <Archivo url={e.firma.contratoFirmadoUrl || e.firma.contratoUrl}>contrato firmado (PDF)</Archivo>
+              <small className="exp-huella">Huella SHA-256: {e.firma.huella}</small>
+              {e.firma.firmadoSegundaEl && <small>Segunda persona beneficiaria: {fechaHora(e.firma.firmadoSegundaEl)}</small>}
+            </dd>
+          </>
+        )}
+        <dt>{e.firma?.firmadoEl ? "Formalización" : "Firma y formalización (en papel, RO 10.1 k)"}</dt>
         <dd>
           {e.formalizacion ? (
             <>Firmado el {fechaLarga(e.formalizacion.firmadoEl)}; obligaciones hasta el {fechaLarga(e.formalizacion.fechaLimite)} ·{" "}

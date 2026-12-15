@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useAlmacen } from "../estado/Almacen";
-import { fechaLarga } from "../utilidades/reglas";
+import { fechaLarga, validarClabe } from "../utilidades/reglas";
 import ZonaArchivo from "./ZonaArchivo";
 import "./DatosBancarios.css";
 
@@ -10,8 +10,9 @@ import "./DatosBancarios.css";
 const VACIO = { clabe: "", titular: "", banco: "" };
 const soloDigitos = (texto) => texto.replace(/\D/g, "");
 
+// conClabe: en Plantaciones la cuenta es la CLABE de 18 dígitos con su dígito de control
 // mancomunada: núcleo agrario de MFS → contrato de la cuenta mancomunada (RO MFS 8.1.7)
-export default function DatosBancarios({ mancomunada = false }) {
+export default function DatosBancarios({ mancomunada = false, conClabe = false }) {
   const { leerCuentaBancaria, guardarCuentaBancaria } = useAlmacen();
   const [cuenta, setCuenta] = useState(undefined); // undefined = cargando · null = aún no captura
   const [editando, setEditando] = useState(false);
@@ -47,6 +48,7 @@ export default function DatosBancarios({ mancomunada = false }) {
   const revisar = () => {
     const nuevos = {};
     if (!datos.clabe) nuevos.clabe = "Escribe el número de tu cuenta (solo números)."; // cualquier número se acepta
+    else if (conClabe && !validarClabe(datos.clabe)) nuevos.clabe = "La CLABE debe tener 18 dígitos y un dígito de control válido.";
     if (!datos.titular.trim()) nuevos.titular = "Escribe el nombre del titular de la cuenta.";
     if (!cuenta && archivo.length === 0) nuevos.estadoCuenta = "Adjunta la carátula de tu estado de cuenta.";
     if (mancomunada && !cuenta?.contratoMancomunadoUrl && contrato.length === 0) {

@@ -14,14 +14,15 @@ from django.db import transaction
 from django.utils import timezone
 
 from registro.apoyos import (
-    PRESERVACION, PROGRAMA_MFS, PROGRAMA_RHF, POLIGONO_MINIMO_RHF, RFI_DOS, RFI_UNO, SUPERFICIE_MINIMA_RHF, TARIFAS_RHF,
-    hectareas_rhf_del_formulario,
+    CONCEPTOS_PS, PRESERVACION, PROGRAMA_MFS, PROGRAMA_PS, PROGRAMA_RHF, POLIGONO_MINIMO_RHF, RFI_DOS, RFI_UNO,
+    PS_MANTENIMIENTO, SOBREVIVENCIA_MINIMA_PS, SUPERFICIE_MINIMA_RHF, TARIFAS_RHF, concepto_ps, hectareas_rhf_del_formulario,
 )
 from registro.geo import leer_poligono_subido
 from registro.models import Convocatoria, Documento, Solicitud
-from registro.plazos import sumar_dias_habiles
+from registro.plazos import sumar_dias_habiles, ultimo_dia_habil_de_septiembre
+from registro.validadores import clabe_valida
 
-from . import criterios_mfs, criterios_rhf
+from . import criterios_mfs, criterios_ps, criterios_rhf
 
 
 def pide_cuenta_mancomunada(solicitud):
@@ -66,6 +67,9 @@ class CuentaBancaria(models.Model):
         # Se acepta cualquier número (decisión del equipo): ya no se revisan los 18 dígitos ni el dígito de control
         if not (self.clabe or '').strip().isdigit():
             errores['clabe'] = 'Escribe el número de cuenta (solo números).'
+        elif self.solicitud_id and es_ps(self.solicitud) and not clabe_valida(self.clabe.strip()):
+            # Plantaciones sí la valida (necesidad 33 del programa: evitar pagos rechazados)
+            errores['clabe'] = 'La CLABE debe tener 18 dígitos y un dígito de control válido. Cópiala de tu estado de cuenta.'
         if self.estado_cuenta and not self.estado_cuenta.name.lower().endswith(self.FORMATOS_ESTADO_CUENTA):
             errores['estado_cuenta'] = 'El estado de cuenta debe ser PDF, JPG o PNG.'
         if self.solicitud_id and pide_cuenta_mancomunada(self.solicitud):
@@ -153,15 +157,44 @@ def en_area_elegible(geometria):
 
 
 def dictamenes_requeridos(solicitud):
-    """Qué dictámenes necesita una solicitud para ser factible. RO MFS 8.1.1.3 y RO RHF 10.1 f): técnico y
-    jurídico. Los demás programas, por ahora, solo el jurídico (su dictamen técnico aún no está en el sistema)."""
-    if solicitud.convocatoria.programa.clave in (PROGRAMA_MFS, PROGRAMA_RHF):
+    """Qué dictámenes necesita una solicitud para ser factible. RO MFS 8.1.1.3, RO RHF 10.1 f) y RO PS 10.1 f):
+    técnico y jurídico. Los demás programas, por ahora, solo el jurídico (su dictamen técnico aún no está en el
+    sistema)."""
+    if solicitud.convocatoria.programa.clave in (PROGRAMA_MFS, PROGRAMA_RHF, PROGRAMA_PS):
         return [Dictamen.Tipo.TECNICO, Dictamen.Tipo.JURIDICO]
     return [Dictamen.Tipo.JURIDICO]
 
 
 def es_rhf(solicitud):
     return solicitud.convocatoria.programa.clave == PROGRAMA_RHF
+
+
+def es_ps(solicitud):
+    return solicitud.convocatoria.programa.clave == PROGRAMA_PS
+
+
+def criterios_de(solicitud):
+    """Listas de verificación del programa (visita de campo, dictamen técnico y jurídico): el módulo
+    criterios_rhf o criterios_ps, que tienen la misma forma. None si el programa no usa visita de campo."""
+    return {PROGRAMA_RHF: criterios_rhf, PROGRAMA_PS: criterios_ps}.get(solicitud.convocatoria.programa.clave)
+
+
+def hectareas_pedidas(solicitud):
+    """{concepto: hectáreas} que pidió en el formulario: lo más que se puede verificar en campo."""
+    datos = solicitud.datos_programa or {}
+    try:
+        if es_ps(solicitud):
+            clave, superficie = concepto_ps(datos)
+            return {clave: superficie}
+        return hectareas_rhf_del_formulario(datos)
+    except ValueError:
+        return {}  # solicitud anterior a las reglas del concepto
+
+
+def nombre_concepto(concepto):
+    if concepto in CONCEPTOS_PS:
+        return f'{CONCEPTOS_PS[concepto][0]}. {CONCEPTOS_PS[concepto][1]}'
+    return Concepto(concepto).label
 
 
 # ---------- HU-2.2-01 · Visita técnica y evaluación espacial (Diagnóstico Técnico) ----------
@@ -183,8 +216,9 @@ class Concepto(models.TextChoices):
 def motivo_sin_diagnostico(s):
     """Por qué no se puede registrar (o corregir) el Diagnóstico Técnico de una solicitud, o '' si sí se puede.
     La pantalla lo muestra antes de que se llene el formulario, y clean() lo usa para rechazar."""
-    if not es_rhf(s):
-        return 'El Diagnóstico Técnico en el sistema es, por ahora, del programa Restauración Hidrológico-Forestal.'
+    if criterios_de(s) is None:
+        return ('El Diagnóstico Técnico en el sistema es, por ahora, de Restauración Hidrológico-Forestal y de '
+                'Plantaciones Sustentables.')
     if s.estado != Solicitud.Estado.EN_DICTAMEN:
         return (f'La visita se registra cuando la Delegación ya cotejó el expediente completo (RO 10.1 c). '
                 f'La solicitud {s.folio} está "{s.get_estado_display()}".')
@@ -212,7 +246,9 @@ class DiagnosticoTecnico(models.Model):
     tipo_vegetacion = models.CharField(max_length=100)  # RO 7.2.1.2 b): la planta se da según el tipo de vegetación
     cobertura_arborea = models.DecimalField(max_digits=5, decimal_places=2, help_text='Porcentaje (0 a 100).')
     sobrevivencia = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True,
-                                        help_text='Solo Preservación: porcentaje de sobrevivencia (0 a 100).')
+                                        help_text='Preservación (RHF) y concepto II (PS): porcentaje de sobrevivencia (0 a 100).')
+    # Plantaciones, concepto II con menos del 50%: acuerdo del Comité que aprueba el apoyo (RO PS 9.4.3)
+    acuerdo_sobrevivencia = models.FileField(upload_to='diagnosticos/acuerdos/%Y/', blank=True)
     # Levantamiento de la poligonal en campo (KML, KMZ, GeoJSON o Shapefile .zip). PostGIS guarda la geometría.
     archivo_poligono = models.FileField(upload_to='diagnosticos/poligonos/%Y/')
     poligono = models.MultiPolygonField(srid=4326, editable=False)
@@ -255,7 +291,10 @@ class DiagnosticoTecnico(models.Model):
         return round(float(comun) / float(declarado) * 100, 1)
 
     def plantas(self):
-        """RO 10.1 s): {'por_ha': (min, max), 'hectareas', 'minimo', 'maximo'} o None si no lleva planta."""
+        """RO 10.1 s): {'por_ha': (min, max), 'hectareas', 'minimo', 'maximo'} o None si no lleva planta.
+        En Plantaciones la planta no depende de la cobertura: sale de la tabla del 7.2 (Solicitud.planta)."""
+        if es_ps(self.solicitud):
+            return None
         hectareas = {c: ha for c, ha in self.hectareas_por_concepto().items() if TARIFAS_RHF[c][3]}
         por_ha = criterios_rhf.plantas_por_hectarea(self.cobertura_arborea, self.zona_climatica)
         if not hectareas or por_ha is None:
@@ -266,6 +305,8 @@ class DiagnosticoTecnico(models.Model):
 
     def respuestas_automaticas(self):
         """Lo que el sistema contesta solo con los datos medidos en campo (se usa aquí y en el dictamen técnico)."""
+        if es_ps(self.solicitud):
+            return self.respuestas_automaticas_ps()
         conceptos = self.hectareas_por_concepto()
         partes = list(self.poligono) if self.poligono else []
         poligonos_ok = all(hectareas(p) >= POLIGONO_MINIMO_RHF for p in partes)
@@ -285,6 +326,25 @@ class DiagnosticoTecnico(models.Model):
         # Los de campo que no aplican a sus conceptos se quitan (por ejemplo, el inciso e de priorización)
         aplican = {clave: {c[0] for c in criterios_rhf.criterios_que_aplican(clave, list(conceptos))}
                    for clave in criterios_rhf.TABLAS_TECNICAS}
+        return {clave: {i: v for i, v in valores.items() if i in aplican[clave]} for clave, valores in resultado.items()}
+
+    def respuestas_automaticas_ps(self):
+        """Plantaciones: el sistema contesta la superficie dentro del rango del concepto (RO PS 7.2) y el máximo
+        de polígonos (criterio general 2); lo de campo pasa ya contestado al dictamen técnico."""
+        conceptos = self.hectareas_por_concepto()
+        verificada = self.superficie_verificada()
+        partes = len(self.poligono) if self.poligono else 0
+        maximo = criterios_ps.maximo_de_poligonos(verificada, self.solicitud.tipo_persona)
+        campo = criterios_ps.de_campo()
+        dadas = self.respuestas or {}
+        resultado = {clave: {i: dadas.get(clave, {}).get(i) for i in campo[clave]} for clave in campo}
+        resultado['SELECCION']['c'] = bool(conceptos) and all(
+            criterios_ps.superficie_en_rango(c, ha) for c, ha in conceptos.items())
+        resultado['SELECCION']['d'] = partes > 0 and (maximo is None or partes <= maximo)
+        resultado['SELECCION']['h'] = bool(self.acuerdo_sobrevivencia) or (
+            self.sobrevivencia is not None and self.sobrevivencia >= SOBREVIVENCIA_MINIMA_PS)
+        aplican = {clave: {c[0] for c in criterios_ps.criterios_que_aplican(clave, list(conceptos))}
+                   for clave in criterios_ps.TABLAS_TECNICAS}
         return {clave: {i: v for i, v in valores.items() if i in aplican[clave]} for clave, valores in resultado.items()}
 
     # ----- Reglas -----
@@ -314,6 +374,7 @@ class DiagnosticoTecnico(models.Model):
 
     def calificar(self):
         """Calcula el resultado con los criterios de selección (RO 8.1.1.1) y guarda los motivos si no cumple."""
+        criterios = criterios_de(self.solicitud)
         conceptos = list(self.hectareas_por_concepto())
         respuestas = {**(self.respuestas or {})}
         for clave, valores in self.respuestas_automaticas().items():
@@ -321,9 +382,40 @@ class DiagnosticoTecnico(models.Model):
         motivos = []
         if not conceptos:
             motivos.append('Ninguna hectárea resultó apta para algún concepto de apoyo.')
-        motivos += criterios_rhf.incumplidos('SELECCION', respuestas, conceptos)
+        motivos += criterios.incumplidos('SELECCION', respuestas, conceptos)
         self.motivos = motivos
         self.resultado = self.Resultado.NO_FACTIBLE if motivos else self.Resultado.FACTIBLE
+
+
+class VisitaProgramada(models.Model):
+    """Plantaciones · Cita de la visita técnica al predio (necesidad 11; RO PS 8.1.7: la persona acude a la visita
+    para delimitar el polígono). Una por solicitud: si cambia la fecha se reprograma y se vuelve a avisar."""
+    solicitud = models.OneToOneField(Solicitud, on_delete=models.PROTECT, primary_key=True, related_name='visita_programada')
+    fecha = models.DateField()
+    hora = models.TimeField()
+    lugar = models.CharField(max_length=200, help_text='Punto de encuentro.')
+    tecnico = models.CharField(max_length=150)
+    programada_el = models.DateField(default=timezone.localdate, editable=False)
+
+    class Meta:
+        ordering = ['fecha', 'hora']
+        verbose_name = 'visita programada'
+        verbose_name_plural = 'visitas programadas'
+
+    def __str__(self):
+        return f'Visita del {self.fecha:%d/%m/%Y} · {self.solicitud}'
+
+    def clean(self):
+        if not self.solicitud_id:
+            return
+        if not es_ps(self.solicitud):
+            raise ValidationError('La agenda de visitas es del programa Plantaciones Sustentables.')
+        if self.solicitud.estado != Solicitud.Estado.EN_DICTAMEN:
+            raise ValidationError('La visita se programa cuando el expediente está completo y en dictaminación.')
+        if DiagnosticoTecnico.objects.filter(solicitud_id=self.solicitud_id).exists():
+            raise ValidationError('La visita ya se hizo: el Diagnóstico Técnico está registrado.')
+        if self.fecha and self.fecha < timezone.localdate():
+            raise ValidationError({'fecha': 'La visita se programa para hoy o una fecha posterior.'})
 
 
 class SuperficieConcepto(models.Model):
@@ -386,17 +478,17 @@ def registrar_diagnostico(solicitud, datos, superficies, fotos, archivo_poligono
         errores['archivo_poligono'] = 'Sube el levantamiento de la poligonal en campo (KML, KMZ, GeoJSON o Shapefile .zip).'
 
     # 2) Hectáreas por concepto: solo conceptos que pidió y sin pasar de lo que pidió ni del polígono medido
-    try:
-        pedidas = hectareas_rhf_del_formulario(solicitud.datos_programa or {})
-    except ValueError:
-        pedidas = {}
+    criterios = criterios_de(solicitud)
+    if criterios is None:
+        raise ValidationError(motivo_sin_diagnostico(solicitud))
+    pedidas = hectareas_pedidas(solicitud)
     for concepto, ha in superficies.items():
         if ha < 0:
             errores['superficies'] = 'Las hectáreas no pueden ser negativas.'
         elif ha > 0 and concepto not in pedidas:
-            errores['superficies'] = f'La solicitud no pidió el concepto "{Concepto(concepto).label}".'
+            errores['superficies'] = f'La solicitud no pidió el concepto "{nombre_concepto(concepto)}".'
         elif ha > pedidas.get(concepto, 0):
-            errores['superficies'] = (f'{Concepto(concepto).label}: verificaste {float(ha):g} ha pero solo pidió '
+            errores['superficies'] = (f'{nombre_concepto(concepto)}: verificaste {float(ha):g} ha pero solo pidió '
                                       f'{float(pedidas[concepto]):g} ha. No se puede apoyar más de lo solicitado.')
     suma = sum(superficies.values(), Decimal(0))
     if 'superficies' not in errores and diagnostico.poligono and suma > diagnostico.superficie_poligono:
@@ -405,16 +497,22 @@ def registrar_diagnostico(solicitud, datos, superficies, fotos, archivo_poligono
     if superficies.get(PRESERVACION, 0) > 0 and diagnostico.sobrevivencia is None:
         errores['sobrevivencia'] = 'Preservación: mide el porcentaje de sobrevivencia de la reforestación (RO 8.1.1.1 d).'
 
+    if superficies.get(PS_MANTENIMIENTO, 0) > 0 and diagnostico.sobrevivencia is None:
+        errores['sobrevivencia'] = ('Mantenimiento: mide el porcentaje de sobrevivencia de la plantación; de él depende la '
+                                    'planta que se repone (RO PS 7.2, concepto II).')
+    if diagnostico.acuerdo_sobrevivencia and not diagnostico.acuerdo_sobrevivencia.name.lower().endswith('.pdf'):
+        errores['acuerdo_sobrevivencia'] = 'El acuerdo del Comité debe ser un PDF.'
+
     # 3) Lista de verificación de campo: todo contestado
     conceptos = [c for c, ha in superficies.items() if ha > 0]
-    campo = criterios_rhf.de_campo()
+    campo = criterios.de_campo()
     respuestas = {clave: {i: v for i, v in ((diagnostico.respuestas or {}).get(clave) or {}).items() if i in campo[clave]}
                   for clave in campo}
     diagnostico.respuestas = respuestas
     sin = []
     for clave, incisos in campo.items():
-        aplican = {c[0] for c in criterios_rhf.criterios_que_aplican(clave, conceptos)}
-        sin += [f'{criterios_rhf.TABLAS[clave]["titulo"]}: inciso {i}' for i in incisos
+        aplican = {c[0] for c in criterios.criterios_que_aplican(clave, conceptos)}
+        sin += [f'{criterios.TABLAS[clave]["titulo"]}: inciso {i}' for i in incisos
                 if i in aplican and not isinstance(respuestas[clave].get(i), bool)]
     if sin:
         errores['respuestas'] = ['Contesta Sí o No en toda la lista de campo. Faltan:', *sin]
@@ -501,8 +599,8 @@ class Dictamen(models.Model):
         if not self.solicitud_id:
             return  # el error "este campo es obligatorio" ya lo da el serializer
         if self.tipo not in dictamenes_requeridos(self.solicitud):
-            raise ValidationError({'tipo': 'El dictamen técnico de este programa todavía no está en el sistema; '
-                                           'por ahora solo Manejo Forestal Sustentable y Restauración lo tienen.'})
+            raise ValidationError({'tipo': 'El dictamen técnico de este programa todavía no está en el sistema; por ahora '
+                                           'solo Manejo Forestal Sustentable, Restauración y Plantaciones lo tienen.'})
         if self.solicitud.estado != Solicitud.Estado.EN_DICTAMEN:
             raise ValidationError(
                 f'Solo se dictaminan expedientes completos. La solicitud {self.solicitud.folio} '
@@ -519,7 +617,7 @@ class Dictamen(models.Model):
                 raise ValidationError({'area_trazada': 'El área trazada debe tener al menos 3 puntos y sus orillas no deben cruzarse.'})
         if self.tipo == self.Tipo.TECNICO:
             self.evaluar_tecnico()
-        elif es_rhf(self.solicitud):
+        elif criterios_de(self.solicitud) is not None:
             self.evaluar_juridico_rhf()
 
     # ---------- HU-2.3-01 · Dictamen técnico ----------
@@ -527,7 +625,42 @@ class Dictamen(models.Model):
     def evaluar_tecnico(self):
         if es_rhf(self.solicitud):
             return self.evaluar_tecnico_rhf()
+        if es_ps(self.solicitud):
+            return self.evaluar_tecnico_ps()
         return self.evaluar_tecnico_mfs()
+
+    def evaluar_tecnico_ps(self):
+        """Plantaciones (RO PS 10.1 f y glosario "Dictamen Técnico Forestal"): el Área responsable del Programa
+        opina con lo que levantó el técnico de la Delegación (Diagnóstico Técnico Forestal) y lo que ve en gabinete
+        y en el SIG. El puntaje de priorización (RO 8.1.2) sale de aquí; con un criterio de selección en "No" el
+        dictamen no puede ser favorable. Las sobreposiciones se guardan como dato: en un mantenimiento es normal
+        que el predio coincida con la plantación apoyada en años anteriores."""
+        diagnostico = DiagnosticoTecnico.objects.filter(solicitud=self.solicitud).first()
+        if diagnostico is None:
+            raise ValidationError('Primero la Delegación Regional registra el Diagnóstico Técnico de la visita de campo '
+                                  '(HU-2.2-02): el dictamen técnico se emite con base en él (RO PS 10.1 f).')
+        conceptos = list(diagnostico.hectareas_por_concepto())
+        self.superficie_total = hectareas(diagnostico.poligono) if diagnostico.poligono else None
+        self.sobreposiciones = sobreposiciones_de(self.solicitud)
+        self.superficie_arbolada = None
+
+        evaluacion = {clave: dict((self.evaluacion or {}).get(clave) or {}) for clave in criterios_ps.TABLAS_TECNICAS}
+        for clave, valores in diagnostico.respuestas_automaticas().items():
+            evaluacion[clave].update(valores)  # lo de campo y lo del sistema pisa lo que mande la pantalla
+        pendientes = criterios_ps.faltantes(criterios_ps.TABLAS_TECNICAS, evaluacion, conceptos)
+        if pendientes:
+            raise ValidationError({'evaluacion': ['Contesta Sí o No en todos los criterios. Faltan:', *pendientes]})
+        self.evaluacion = evaluacion
+        self.puntaje = criterios_ps.puntaje_priorizacion(evaluacion, conceptos)
+
+        no_cumple = criterios_ps.incumplidos('SELECCION', evaluacion, conceptos)
+        if not conceptos:
+            no_cumple.insert(0, 'Ninguna hectárea resultó apta en la visita de campo.')
+        if self.resultado == self.Resultado.FAVORABLE and no_cumple:
+            raise ValidationError({'evaluacion': [
+                'No cumple un criterio de selección obligatorio (RO 8.1.1.1 y 7.2): el dictamen debe ser desfavorable.',
+                *no_cumple,
+            ]})
 
     def evaluar_tecnico_rhf(self):
         """Restauración (RO RHF 10.1 f): el Área Técnica revisa el Diagnóstico Técnico que hizo la Delegación
@@ -566,15 +699,20 @@ class Dictamen(models.Model):
     def evaluar_juridico_rhf(self):
         """Restauración (RO RHF 10.1 b): la Unidad Jurídica contesta la lista de requisitos legales. El inciso f
         (Listado de Incumplidos y reintegros pendientes) lo contesta el sistema con los reintegros con bloqueo."""
-        from finanzas.models import bloqueo_de  # import aquí: finanzas importa este archivo
+        from finanzas.models import baja_que_bloquea, bloqueo_de  # import aquí: finanzas importa este archivo
         s = self.solicitud
+        # Restauración y Plantaciones (RO PS 10.1 b) usan la misma revisión, cada una con su lista
+        criterios = criterios_de(s)
+        conceptos = list(hectareas_pedidas(s))
         evaluacion = {'JURIDICA': dict((self.evaluacion or {}).get('JURIDICA') or {})}
-        evaluacion['JURIDICA']['f'] = bloqueo_de(s.correo, s.nombres, s.primer_apellido, s.segundo_apellido) is None
-        pendientes = criterios_rhf.faltantes(['JURIDICA'], evaluacion, [])
+        evaluacion['JURIDICA'][getattr(criterios, 'CRITERIO_BLOQUEO', 'f')] = (
+            bloqueo_de(s.correo, s.nombres, s.primer_apellido, s.segundo_apellido) is None
+            and baja_que_bloquea(s.correo, s.nombres, s.primer_apellido, s.segundo_apellido) is None)
+        pendientes = criterios.faltantes(['JURIDICA'], evaluacion, conceptos)
         if pendientes:
             raise ValidationError({'evaluacion': ['Contesta Sí o No en todos los requisitos. Faltan:', *pendientes]})
         self.evaluacion = evaluacion
-        no_cumple = criterios_rhf.incumplidos('JURIDICA', evaluacion, [])
+        no_cumple = criterios.incumplidos('JURIDICA', evaluacion, conceptos)
         if self.resultado == self.Resultado.FAVORABLE and no_cumple:
             raise ValidationError({'evaluacion': [
                 'No cumple un requisito legal obligatorio: el dictamen jurídico debe ser desfavorable.', *no_cumple,
@@ -625,18 +763,19 @@ class Dictamen(models.Model):
     def desglose(self):
         """Criterios de priorización con los puntos que suma cada uno, para que el Comité vea de dónde sale el
         puntaje (HU-2.5-01). [{criterio, texto, cumple, puntos}]. Vacío si no es dictamen técnico.
-          RHF: cada criterio de priorización cumplido suma 1 (las RO no les dan puntos, RO RHF 8.1.2).
+          RHF y PS: cada criterio de priorización cumplido suma 1 (las RO no les dan puntos, 8.1.2).
           MFS: los puntos de Sí o No de la tabla de las RO MFS 8.1.1.3."""
         if self.tipo != self.Tipo.TECNICO or not self.evaluacion:
             return []
-        if es_rhf(self.solicitud):
+        criterios = criterios_de(self.solicitud)
+        if criterios is not None:  # Restauración y Plantaciones
             diagnostico = DiagnosticoTecnico.objects.filter(solicitud=self.solicitud).first()
             conceptos = list(diagnostico.hectareas_por_concepto()) if diagnostico else []
             dadas = self.evaluacion.get('PRIORIZACION') or {}
             return [
                 {'criterio': f'8.1.2 {c[0]})', 'texto': c[1], 'cumple': dadas.get(c[0]) is True,
                  'puntos': 1 if dadas.get(c[0]) is True else 0}
-                for c in criterios_rhf.criterios_que_aplican('PRIORIZACION', conceptos)
+                for c in criterios.criterios_que_aplican('PRIORIZACION', conceptos)
             ]
         filas = []
         for clave, respuestas in self.evaluacion.items():
@@ -654,7 +793,7 @@ class Dictamen(models.Model):
         area = 'El área técnica' if self.tipo == self.Tipo.TECNICO else 'La Unidad Jurídica'
         texto = f'{area} emitió dictamen {self.get_tipo_display().lower()} {"favorable" if self.resultado == self.Resultado.FAVORABLE else "desfavorable"}.'
         if self.tipo == self.Tipo.TECNICO and self.puntaje is not None:
-            texto += f' Puntaje{" de priorización" if es_rhf(self.solicitud) else ""}: {self.puntaje} de 100.'
+            texto += f' Puntaje{" de priorización" if criterios_de(self.solicitud) is not None else ""}: {self.puntaje} de 100.'
         if self.observaciones.strip():
             texto += f' Observaciones: {self.observaciones.strip()}'
         return texto
@@ -663,7 +802,7 @@ class Dictamen(models.Model):
         nuevo = self._state.adding
         if nuevo and self.tipo == self.Tipo.TECNICO:
             self.evaluar_tecnico()  # el serializer validó otra copia: aquí se recalcula sobre la que se guarda
-        elif nuevo and es_rhf(self.solicitud):
+        elif nuevo and criterios_de(self.solicitud) is not None:
             self.evaluar_juridico_rhf()
         # atomic: o se guardan el dictamen Y el cambio de estado, o ninguno de los dos
         with transaction.atomic():
@@ -934,6 +1073,15 @@ class Formalizacion(models.Model):
                     'Escribe la causa justificada; sin ella procede la baja (RO 8.1.9.2 e).')
         if self.firmado_el and self.fecha_limite_obligaciones and self.fecha_limite_obligaciones <= self.firmado_el:
             errores['fecha_limite_obligaciones'] = 'La fecha límite de las obligaciones debe ser posterior a la firma.'
+        elif (self.firmado_el and self.fecha_limite_obligaciones
+              and solicitud.convocatoria.programa.clave == PROGRAMA_PS):
+            # RO PS 7.2, criterio general 5: las actividades concluyen a más tardar el último día hábil de septiembre
+            tope = ultimo_dia_habil_de_septiembre(self.firmado_el)
+            if self.fecha_limite_obligaciones > tope:
+                errores['fecha_limite_obligaciones'] = (
+                    f'En Plantaciones Sustentables las actividades concluyen a más tardar el último día hábil '
+                    f'de septiembre ({tope:%d/%m/%Y}), RO 7.2 criterio general 5.'
+                )
         if self.contrato_firmado and not self.contrato_firmado.name.lower().endswith('.pdf'):
             errores['contrato_firmado'] = 'El contrato firmado debe ser un PDF.'
         if errores:
@@ -982,6 +1130,21 @@ class Priorizacion(models.Model):
 
 
 # ---------- N21 · Sustitución de personas beneficiarias (RO MFS 10.2) ----------
+
+def siguiente_en_espera_ps(convocatoria, disponible):
+    """Plantaciones: la solicitud factible con más puntaje de priorización cuyo apoyo cabe en lo disponible; si
+    empatan, la que se registró primero (RO PS 8.1.2 g). None si ninguna cabe."""
+    en_espera = (Solicitud.objects.filter(convocatoria=convocatoria, estado=Solicitud.Estado.JURIDICO_FAVORABLE)
+                 .select_related('convocatoria__programa').prefetch_related('dictamenes'))
+    candidatas = []
+    for s in en_espera:
+        total = Decimal(str((s.apoyo or {}).get('total', 0)))
+        if not 0 < total <= disponible:
+            continue
+        puntaje = next((d.puntaje for d in s.dictamenes.all() if d.tipo == Dictamen.Tipo.TECNICO), None)
+        candidatas.append((-(puntaje if puntaje is not None else Decimal(-1)), s.fecha_registro, s.pk, s))
+    return min(candidatas)[3] if candidatas else None
+
 
 class Sustitucion(models.Model):
     """El Comité aprueba una sustitución:
@@ -1045,6 +1208,12 @@ class Sustitucion(models.Model):
             elif self.monto > self.liberado():
                 errores['monto'] = (f'No alcanza: la baja liberó ${self.liberado():,.2f} '
                                     f'(monto aprobado menos lo ya pagado).')
+            elif es_ps(self.sale):
+                # Necesidad 31 de Plantaciones: la reasignación respeta el orden de prelación (RO PS 8.1.2 y 10.2)
+                primera = siguiente_en_espera_ps(self.sale.convocatoria, self.liberado())
+                if primera is not None and primera.pk != self.entra_id:
+                    errores['entra'] = (f'Se respeta el orden de prelación: sigue {primera.folio}, la de mayor prioridad '
+                                        'de la lista de espera que cabe en el monto liberado (RO PS 8.1.2 y 10.2).')
             self.nueva_titular = ''
         if errores:
             raise ValidationError(errores)

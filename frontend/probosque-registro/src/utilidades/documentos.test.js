@@ -294,10 +294,29 @@ describe("acta de la sesión del Comité (RO 9.4.2)", () => {
     expect(acta.secciones.find((s) => s.titulo === "Lista de personas beneficiarias").filas[0][0]).toBe("RHF-2026-P001");
   });
 
+  it("dice cómo votó cada quien y pone el sello de quien ya firmó", () => {
+    const votada = actaSesionComiteDe({
+      convocatoria: { id: 5, programa: "plantaciones", fechaApertura: "2026-01-01" },
+      listado: {
+        ...listado,
+        sesion: {
+          ...sesion,
+          votacion: { A_FAVOR: 1, EN_CONTRA: 1, ABSTENCION: 0, aprobado: true, voto_de_calidad: true },
+          asistentes: sesion.asistentes.map((a) => (a.clave === "PRESIDENCIA" ? { ...a, voto: "A_FAVOR", firmada_el: "2026-12-15T09:00:00-06:00" } : a)),
+        },
+      },
+    });
+    expect(textoDe(votada)).toContain("votó: a favor");
+    expect(textoDe(votada)).toContain("voto de calidad de la Presidencia");
+    expect(votada.firmas[1].sello).toContain("15 de diciembre de 2026");
+  });
+
   it("la Secretaría Técnica la firma electrónicamente y quienes tienen voto firman en su renglón", () => {
     expect(acta.firmas[0].texto).toBe("Luis Mora\nSecretaría Técnica");
     expect(acta.firmas[0].sello).toBe("Firmado electrónicamente\n14 de diciembre de 2026");
-    expect(acta.firmas.slice(1)).toEqual(["Ana Ruiz (suplente)\nPresidencia", "Eva Paz\nVocal: CONAFOR"]);
+    expect(acta.firmas.slice(1)).toEqual([
+      "Ana Ruiz (suplente)\nPresidencia", "Eva Paz\nVocal: CONAFOR", expect.stringContaining("Raúl Gil"),
+    ]);
   });
 });
 

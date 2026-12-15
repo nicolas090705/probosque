@@ -135,6 +135,7 @@ COMITES = {
 }
 
 TIPOS = {'ORDINARIA': 'Ordinaria', 'EXTRAORDINARIA': 'Extraordinaria'}
+VOTOS = {'A_FAVOR': 'A favor', 'EN_CONTRA': 'En contra', 'ABSTENCION': 'Abstención'}
 MODALIDADES = {'PRESENCIAL': 'Presencial', 'VIRTUAL': 'A distancia (plataforma digital)'}
 
 
@@ -159,6 +160,34 @@ def _fecha(valor, campo, errores):
     except (TypeError, ValueError):
         errores[campo] = 'Escribe una fecha válida (AAAA-MM-DD).'
         return None
+
+
+def contar_votos(asistentes):
+    """Resultado de la votación del listado. RO 9.4.1: votan las personas integrantes (los invitados solo tienen voz)
+    y, en caso de empate, la Presidencia tiene voto de calidad."""
+    votos = {clave: sum(1 for a in asistentes if a.get('voto') == clave) for clave in VOTOS}
+    empate = votos['A_FAVOR'] == votos['EN_CONTRA']
+    presidencia = next((a.get('voto') for a in asistentes if a['clave'] == PRESIDENCIA), None)
+    return {**votos, 'aprobado': presidencia == 'A_FAVOR' if empate else votos['A_FAVOR'] > votos['EN_CONTRA'],
+            'voto_de_calidad': empate and presidencia in ('A_FAVOR', 'EN_CONTRA')}
+
+
+def firmar_acta(sesion, claves, cuando=None):
+    """RO 9.4.2: el acta la firman las personas integrantes que asistieron. Anota la fecha y hora de cada firma en la
+    sesión y regresa los nombres de quienes firmaron. Nadie que no asistió puede firmar, y nadie firma dos veces."""
+    cuando = (cuando or timezone.localtime()).isoformat(timespec='seconds')
+    por_clave = {a['clave']: a for a in sesion.get('asistentes') or []}
+    firmaron = []
+    for clave in claves:
+        asistente = por_clave.get(clave)
+        if asistente is None:
+            raise ValidationError('Solo firma el acta quien asistió a la sesión.')
+        if not asistente.get('firmada_el'):
+            asistente['firmada_el'] = cuando
+            firmaron.append(asistente['nombre'])
+    if not firmaron:
+        raise ValidationError('Esas personas ya firmaron el acta.')
+    return firmaron
 
 
 def revisar_sesion(programa, sesion, hoy=None):
@@ -209,7 +238,7 @@ def revisar_sesion(programa, sesion, hoy=None):
 
     # Asistencia: solo integrantes del Comité de ese programa, cada uno con el nombre de quien asistió
     por_clave = {i['clave']: i for i in comite['integrantes']}
-    asistentes, sin_nombre = [], []
+    asistentes, sin_nombre, sin_voto = [], [], []
     for a in sesion.get('asistentes') or []:
         clave = a.get('clave')
         if clave not in por_clave:
@@ -218,11 +247,17 @@ def revisar_sesion(programa, sesion, hoy=None):
         nombre = (a.get('nombre') or '').strip()
         if not nombre:
             sin_nombre.append(por_clave[clave]['cargo'])
+        # Solo votan quienes tienen voz y voto; lo que llegue de una persona invitada no se guarda
+        voto = a.get('voto') if por_clave[clave]['calidad'] == VOZ_Y_VOTO else ''
+        if por_clave[clave]['calidad'] == VOZ_Y_VOTO and voto not in VOTOS:
+            sin_voto.append(nombre_corto(por_clave[clave]))
         # Se guarda también el cargo y la calidad: el acta se ve igual aunque después cambie la integración
-        asistentes.append({'clave': clave, 'nombre': nombre, 'suplente': bool(a.get('suplente')),
+        asistentes.append({'voto': voto, 'clave': clave, 'nombre': nombre, 'suplente': bool(a.get('suplente')),
                            'cargo': por_clave[clave]['cargo'], 'calidad': por_clave[clave]['calidad']})
     if sin_nombre:
         errores['asistentes'] = 'Escribe el nombre de quien asistió por: ' + '; '.join(sin_nombre) + '.'
+    if sin_voto:
+        errores['votos'] = 'Falta el voto de: ' + '; '.join(sin_voto) + '.'
     otros = [{'nombre': (o.get('nombre') or '').strip(), 'cargo': (o.get('cargo') or '').strip()}
              for o in sesion.get('otros') or [] if (o.get('nombre') or '').strip()]
 
@@ -246,9 +281,15 @@ def revisar_sesion(programa, sesion, hoy=None):
         errores['quorum'] = (f'No hubo quórum ({comite["numeral"]}.2): ' + ' y '.join(motivo)
                              + '. Sin quórum la sesión no es válida y no puede aprobar el listado.')
 
+    votacion = contar_votos(asistentes)
+    if not errores and not votacion['aprobado']:
+        errores['votos'] = (f'El listado no se aprobó: {votacion["A_FAVOR"]} voto(s) a favor y {votacion["EN_CONTRA"]} en '
+                            f'contra ({comite["numeral"]}.1). Corrige el listado y vuelve a someterlo a votación.')
+
     if errores:
         raise ValidationError(errores)
     return {
+        'votacion': votacion,
         'numero': numero, 'tipo': tipo, 'modalidad': modalidad, 'lugar': lugar,
         'fecha': fecha.isoformat(), 'hora': hora.strftime('%H:%M'), 'convocada_el': convocada.isoformat(),
         'asistentes': asistentes, 'otros': otros,
@@ -257,15 +298,16 @@ def revisar_sesion(programa, sesion, hoy=None):
     }
 
 
-def sesion_de_prueba(programa, fecha=None):
+def sesion_de_prueba(programa, fecha=None, numero=None, tipo='ORDINARIA'):
     """Una sesión con quórum completo, para las pruebas y los comandos de datos de prueba."""
     fecha = fecha or timezone.localdate()
     comite = comite_de(programa)
     return {
-        'numero': f'Sesión Ordinaria de prueba {fecha.year}', 'tipo': 'ORDINARIA', 'modalidad': 'PRESENCIAL',
+        'numero': numero or f'Sesión Ordinaria de prueba {fecha.year}', 'tipo': tipo, 'modalidad': 'PRESENCIAL',
         'lugar': 'Sala de juntas de PROBOSQUE, Metepec', 'fecha': fecha.isoformat(), 'hora': '10:00',
         'convocada_el': (fecha - timedelta(days=10)).isoformat(),
-        'asistentes': [{'clave': i['clave'], 'nombre': f'Persona {n}', 'suplente': False}
+        'asistentes': [{'clave': i['clave'], 'nombre': f'Persona {n}', 'suplente': False,
+                        'voto': 'A_FAVOR' if i['calidad'] == VOZ_Y_VOTO else ''}
                        for n, i in enumerate(comite['integrantes'], start=1)],
         'otros': [],
     }

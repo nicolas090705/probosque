@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { useAlmacen } from "../estado/Almacen";
-import { quorumDe } from "../utilidades/listados";
+import { quorumDe, votacionDe, VOTO } from "../utilidades/listados";
 import { hoyISO } from "../utilidades/reglas";
 
 // HU-2.5-01 · Sesión del Comité que aprueba el listado definitivo (RO 9.4.2 de cada programa).
-// Antes de aprobar, el Coordinador registra la sesión: cuándo y dónde fue, cuándo se convocó y quién asistió.
+// Antes de aprobar, el Coordinador registra la sesión: cuándo y dónde fue, cuándo se convocó, quién asistió y cómo votó.
 // La lista de integrantes la manda Django (aprobacion/comite.py) según las RO del programa; Django también revisa el
 // quórum y la anticipación al aprobar. Con estos datos se arma el acta de la sesión en PDF.
 //   onAprobar(sesion): promesa; si Django la rechaza, el error se muestra aquí mismo
@@ -22,7 +22,7 @@ export default function SesionComite({ programa, onCancelar, onAprobar }) {
     hora: "10:00",
     convocadaEl: "",
   });
-  const [asistencia, setAsistencia] = useState({}); // { clave: { asistio, nombre, suplente } }
+  const [asistencia, setAsistencia] = useState({}); // { clave: { asistio, nombre, suplente, voto } }
   const [otros, setOtros] = useState(""); // "Nombre · Cargo" por renglón
 
   useEffect(() => {
@@ -38,9 +38,16 @@ export default function SesionComite({ programa, onCancelar, onAprobar }) {
 
   const cambiar = (campo) => (e) => setDatos({ ...datos, [campo]: e.target.value });
   const marcar = (clave, parcial) =>
-    setAsistencia({ ...asistencia, [clave]: { asistio: true, nombre: "", suplente: false, ...asistencia[clave], ...parcial } });
+    setAsistencia({ ...asistencia, [clave]: { asistio: true, nombre: "", suplente: false, voto: "", ...asistencia[clave], ...parcial } });
 
   const quorum = comite ? quorumDe(comite, asistencia) : null;
+
+  const votacion = comite ? votacionDe(comite, asistencia) : null;
+  // La votación casi siempre es unánime: un botón la llena y se corrige a quien votó distinto
+  const todosAFavor = () =>
+    setAsistencia(Object.fromEntries(
+      Object.entries(asistencia).map(([clave, a]) => [clave, a.asistio && !a.voto ? { ...a, voto: "A_FAVOR" } : a])
+    ));
 
   const aprobar = async (e) => {
     e.preventDefault();
@@ -57,7 +64,7 @@ export default function SesionComite({ programa, onCancelar, onAprobar }) {
         convocada_el: datos.convocadaEl,
         asistentes: Object.entries(asistencia)
           .filter(([, a]) => a.asistio)
-          .map(([clave, a]) => ({ clave, nombre: a.nombre, suplente: a.suplente })),
+          .map(([clave, a]) => ({ clave, nombre: a.nombre, suplente: a.suplente, voto: a.voto })),
         otros: otros
           .split("\n")
           .map((renglon) => renglon.split("·").map((x) => x.trim()))
@@ -127,7 +134,7 @@ export default function SesionComite({ programa, onCancelar, onAprobar }) {
             </div>
           </div>
 
-          <h3 className="li-sesion-subtitulo">Lista de asistencia</h3>
+          <h3 className="li-sesion-subtitulo">Lista de asistencia y votación</h3>
           <div className="li-tabla-caja">
             <table className="li-tabla li-asistencia">
               <thead>
@@ -136,6 +143,7 @@ export default function SesionComite({ programa, onCancelar, onAprobar }) {
                   <th scope="col">Cargo en el Comité</th>
                   <th scope="col">Nombre de quien asistió</th>
                   <th scope="col">Suplente</th>
+                  <th scope="col">Voto</th>
                 </tr>
               </thead>
               <tbody>
@@ -172,6 +180,21 @@ export default function SesionComite({ programa, onCancelar, onAprobar }) {
                           onChange={(e) => marcar(i.clave, { suplente: e.target.checked })}
                         />
                       </td>
+                      <td>
+                        {i.calidad === "VOZ_Y_VOTO" ? (
+                          <select
+                            aria-label={`Voto: ${i.cargo}`}
+                            value={a?.voto ?? ""}
+                            disabled={!a?.asistio}
+                            onChange={(e) => marcar(i.clave, { voto: e.target.value })}
+                          >
+                            <option value="">Elige...</option>
+                            {Object.entries(VOTO).map(([clave, texto]) => <option key={clave} value={clave}>{texto}</option>)}
+                          </select>
+                        ) : (
+                          <small>No vota</small>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}
@@ -189,10 +212,19 @@ export default function SesionComite({ programa, onCancelar, onAprobar }) {
             {quorum.faltan.length > 0 && ` · falta: ${quorum.faltan.join(", ")}`}
             {quorum.hay ? " · hay quórum" : " · sin quórum no se puede aprobar"}
           </p>
+          <p className={`li-puntaje ${votacion.aprobado && !votacion.faltan ? "" : "li-sin-quorum"}`} aria-live="polite">
+            Votación: <strong>{votacion.aFavor}</strong> a favor · {votacion.enContra} en contra · {votacion.abstenciones} abstención(es)
+            {votacion.faltan > 0
+              ? ` · ${votacion.faltan === 1 ? "falta 1 voto" : `faltan ${votacion.faltan} votos`} `
+              : ` · ${votacion.aprobado ? "el listado se aprueba" : "el listado no se aprueba"}${votacion.empate && votacion.aFavor > 0 ? " (en empate decide la Presidencia)" : ""}`}
+            {votacion.faltan > 0 && (
+              <button type="button" className="app-enlace" onClick={todosAFavor}>Marcar a favor los que faltan</button>
+            )}
+          </p>
           {error && <p className="app-aviso app-aviso--alerta" role="alert">{error}</p>}
           <div className="li-acciones">
             <button type="button" className="app-boton" onClick={onCancelar} disabled={guardando}>Cancelar</button>
-            <button type="submit" className="app-boton app-boton--primario" disabled={guardando || !quorum.hay}>
+            <button type="submit" className="app-boton app-boton--primario" disabled={guardando || !quorum.hay || votacion.faltan > 0 || !votacion.aprobado}>
               {guardando ? "Aprobando..." : "Aprobar listado definitivo"}
             </button>
           </div>

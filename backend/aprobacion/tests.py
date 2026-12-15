@@ -309,6 +309,18 @@ class FlujoAprobacionTests(APITestCase):
         self.assertEqual(r.data['estado'], 'BENEFICIARIO')
         self.assertEqual(r.data['historial'][-1]['evento'], 'CONTRATO_ENVIADO')
 
+    def test_el_correo_del_contrato_dice_los_compromisos(self):
+        import json
+        self.llevar_a_beneficiario()
+        mail.outbox.clear()
+        Contrato.objects.create(solicitud=self.solicitud, superficie=10, fundamento='RO', validado_el=timezone.localdate())
+        r = self.client.post(self.url('enviar-contrato'), {
+            'contrato': SimpleUploadedFile('C.pdf', b'%PDF-1.4', content_type='application/pdf'), 'numero': 'CA-1',
+            'folio_proyecto': 'PEG-2026-P001', 'modelo': json.dumps({'compromisos': ['Cuidar el predio.', 'Avisar el término.']}),
+        }, format='multipart')
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertIn('usted se compromete a:\n  1. Cuidar el predio.\n  2. Avisar el término.', mail.outbox[0].body)
+
     def test_no_se_envia_contrato_sin_validacion_de_juridica(self):
         self.llevar_a_beneficiario()
         mail.outbox.clear()

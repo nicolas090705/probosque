@@ -1,6 +1,7 @@
 // Módulo 3 · Seguimiento. Reglas puras (sin React) que repiten las de Django para avisar antes de enviar;
 // el backend las vuelve a revisar. Las pantallas son componentes/ReportesCumplimiento.jsx (HU-3.1-01),
 // paginas/Seguimiento.jsx (HU-3.2-01) y paginas/EntregaPlanta.jsx (HU-3.3-01).
+import { PROGRAMA_PS, validarVerificacion } from "./plantaciones";
 
 // La formalización del contrato (HU-2.8-01) queda en el historial con este evento: ahí empieza el seguimiento
 export const estaFormalizada = (solicitud) =>
@@ -87,10 +88,9 @@ export function validarReporte({ tipo, periodo, actividades, archivo, soportes =
 }
 
 // HU-3.2-01 · firmadoEl: fecha de firma del contrato · tieneInformeFinal: la persona ya envió su informe final
-export function validarInspeccion(
-  { reporte, modalidad, obligacion, fecha, resultado, observaciones, formato },
-  { firmadoEl, hoy, finalLista = true, motivoFinal = "" }
-) {
+// programa: en Plantaciones la evaluación final es la verificación en campo y pide porcentaje y distribución
+export function validarInspeccion(inspeccion, { firmadoEl, hoy, finalLista = true, motivoFinal = "", programa }) {
+  const { reporte, modalidad, obligacion, fecha, resultado, observaciones, formato } = inspeccion;
   const errores = {};
   if (!modalidad) errores.modalidad = "Elige si la evaluación fue de campo o de gabinete.";
   if (!obligacion) errores.obligacion = "Elige si es una evaluación mensual o la evaluación final.";
@@ -105,6 +105,7 @@ export function validarInspeccion(
   }
   if (formato && extension(formato) !== "pdf") errores.formato = "El formato debe ser un PDF.";
   else if (obligacion === "FINAL" && !formato) errores.formato = "Adjunta el FO-PB-509-A (Informe final de actividades) firmado.";
+  if (programa === PROGRAMA_PS && obligacion === "FINAL") return { ...validarVerificacion(inspeccion), ...errores };
   return errores;
 }
 
@@ -138,10 +139,14 @@ export function conceptoDePlanta(solicitud, nombreConcepto) {
 export const ETIQUETA_VALE ={ VIGENTE: "Vigente", ENTREGADO: "Planta entregada", VENCIDO: "Vencido" };
 export const TONO_VALE = { VIGENTE: "app-etiqueta--alerta", VENCIDO: "app-etiqueta--cerrada" };
 
-export function validarVale({ vivero, especies, cantidad }) {
+export function validarVale({ vivero, especies, existencia, cantidad }, conInventario = false) {
   const errores = {};
-  if (!String(vivero ?? "").trim()) errores.vivero = "Escribe el vivero donde se recoge la planta.";
-  if (!String(especies ?? "").trim()) errores.especies = "Escribe las especies que ampara el vale.";
+  if (conInventario) {
+    if (!existencia) errores.existencia = "Elige la planta del inventario.";
+  } else {
+    if (!String(vivero ?? "").trim()) errores.vivero = "Escribe el vivero donde se recoge la planta.";
+    if (!String(especies ?? "").trim()) errores.especies = "Escribe las especies que ampara el vale.";
+  }
   if (!Number.isInteger(Number(cantidad)) || Number(cantidad) <= 0) errores.cantidad = "Escribe cuántas plantas (número entero mayor que cero).";
   return errores;
 }

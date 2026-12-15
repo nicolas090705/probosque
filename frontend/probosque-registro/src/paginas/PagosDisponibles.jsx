@@ -116,6 +116,10 @@ export default function PagosDisponibles() {
                       {m.comprobanteUrl && (
                         <small><a href={m.comprobanteUrl} target="_blank" rel="noreferrer">Comprobante de la transferencia</a></small>
                       )}
+                      <small>
+                        {m.recibida ? `La persona lo recibió el ${fechaLarga(m.recibidaEl)}`
+                            : m.recibida === false ? `No lo ha recibido: ${m.notaRecepcion}` : "Falta que la persona confirme si lo recibió"}
+                      </small>
                     </td>
                     <td>
                       {m.notificadaEl ? (

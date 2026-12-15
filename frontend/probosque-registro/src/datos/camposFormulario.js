@@ -1,4 +1,5 @@
 import { CONCEPTOS, PROGRAMAS, normalizarProgramaId } from "./catalogos";
+import { validarDesglose } from "../utilidades/plantaciones";
 import { MUNICIPIOS, delegacionDeMunicipio } from "./municipios";
 
 // Formularios de registro por programa.
@@ -435,7 +436,8 @@ const camposPlantaciones = formulario501A(
       true,
       { subseccion: SUB_PLANT }
     ),
-    numero("superficie", "Superficie solicitada para el concepto (ha)", true, { subseccion: SUB_PLANT }),
+    // RO PS 7.2: las hectáreas por tipo de plantación (o por año) no pasan de la superficie del concepto
+    numero("superficie", "Superficie solicitada para el concepto (ha)", true, { subseccion: SUB_PLANT, validar: validarDesglose }),
     numero("superficieTotal", "Total de superficie a incorporar (ha)", true, { subseccion: SUB_PLANT }),
     ...hectareasPlantacion,
     numero("sistemasAgroforestales", "2. Sistemas Agroforestales (ha)", false, {

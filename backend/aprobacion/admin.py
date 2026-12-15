@@ -1,6 +1,7 @@
 from django.contrib import admin
 
 from .models import (
+    FirmaContrato,
     Contrato, DiagnosticoTecnico, Dictamen, EvidenciaDiagnostico, Listado, Priorizacion, SuperficieConcepto,
     ZonaEspecial,
 )
@@ -53,3 +54,9 @@ class DiagnosticoTecnicoAdmin(admin.ModelAdmin):
 @admin.register(Priorizacion)
 class PriorizacionAdmin(admin.ModelAdmin):
     list_display = ['solicitud', 'puntaje', 'evaluada_el']
+
+
+@admin.register(FirmaContrato)
+class FirmaContratoAdmin(admin.ModelAdmin):
+    list_display = ('solicitud', 'numero', 'enviado_el', 'firmado_el', 'firmado_segunda_el')
+    readonly_fields = ('firmado_el', 'huella', 'firmado_segunda_el', 'huella_segunda')

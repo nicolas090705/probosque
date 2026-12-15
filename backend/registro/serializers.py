@@ -6,7 +6,7 @@ import os
 from django.core.exceptions import ObjectDoesNotExist, ValidationError as DjangoValidationError
 from rest_framework import serializers
 
-from .models import Convocatoria, Documento, Programa, Solicitud
+from .models import Convocatoria, Documento, Programa, Solicitud, solicitud_en_tramite
 
 
 class ReglasDelModeloMixin:
@@ -79,6 +79,8 @@ class SolicitudSerializer(ReglasDelModeloMixin, serializers.ModelSerializer):
     fecha_limite_firma = serializers.DateField(read_only=True)  # 10 días hábiles tras la aprobación del Comité
     # Monto del apoyo calculado con las RO (por ahora solo Manejo Forestal Sustentable). No se captura.
     apoyo = serializers.JSONField(read_only=True)
+    # Plantaciones: piezas de planta que corresponden según la tabla del 7.2 de sus RO (tope de los vales)
+    planta = serializers.JSONField(read_only=True)
     # Dictámenes ya emitidos (técnico y jurídico), para saber cuál falta y mostrar el puntaje técnico
     dictamenes = serializers.SerializerMethodField()
     # Hectáreas que mide el polígono que subió el solicitante. Sirve para compararlas con las declaradas
@@ -98,7 +100,7 @@ class SolicitudSerializer(ReglasDelModeloMixin, serializers.ModelSerializer):
             'datos_programa', 'origen', 'estado', 'fecha_registro', 'limite_subsanacion',
             'limite_aviso_faltantes', 'fecha_limite_dictamen', 'fecha_limite_firma', 'historial', 'documentos', 'apoyo',
             'folio_proyecto', 'monto_aprobado', 'fecha_aprobacion_comite', 'dictamenes', 'prioridad',
-            'superficie_poligono', 'ptrfi_actualizado',
+            'superficie_poligono', 'ptrfi_actualizado', 'planta',
         ]
         # El estado solo cambia con las acciones (aceptar, rechazar, dictaminar...), nunca editándolo directo.
         # El polígono se llena al subir el archivo SIG.
@@ -142,6 +144,18 @@ class SolicitudSerializer(ReglasDelModeloMixin, serializers.ModelSerializer):
             except ObjectDoesNotExist:
                 pass
         return {'regla': regla, 'puntaje': float(puntaje) if puntaje is not None else None}
+
+    def validate(self, attrs):
+        """Al registrar (en línea o en ventanilla) una persona no puede tener otra solicitud en trámite en el mismo
+        ejercicio: ni en la misma convocatoria ni en otra."""
+        attrs = super().validate(attrs)
+        activa = solicitud_en_tramite(Solicitud(**attrs)) if self.instance is None else None
+        if activa:
+            # Sin folio ni programa: quien escribe el nombre o el correo de otra persona no debe enterarse de su trámite
+            raise serializers.ValidationError(
+                'Ya hay una solicitud en trámite con tus datos en este ejercicio: no se puede aplicar a dos convocatorias. '
+                'Consulta cómo va con el folio de tu acuse en "Consultar mi solicitud".')
+        return attrs
 
     def validate_datos_programa(self, datos):
         if not isinstance(datos, dict):

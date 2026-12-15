@@ -32,7 +32,10 @@ class BaseFinanzas(BaseSeguimiento):
         if tipos is None:  # los que piden las RO de su programa
             tipos = soportes_requeridos(Ministracion.objects.get(pk=ministracion))
         for tipo in tipos:
-            self.assertEqual(self.subir(ministracion, tipo).status_code, 200)
+            r = self.subir(ministracion, tipo)
+            if r.status_code == 400 and tipo != 'OTRO':
+                return r  # todavía no procede tramitarla: el motivo viene en la respuesta
+            self.assertEqual(r.status_code, 200)
         return self.client.post(f'/api/ministraciones/{ministracion}/turnar/')
 
     def pagar(self, ministracion, **cambios):
@@ -208,13 +211,13 @@ class MinistracionesSetentaTreintaTests(BaseFinanzas):
         self.assertIn('Oficio de solicitud de pago de la Delegación Regional Forestal', str(r.data))
         self.assertEqual(self.preparar(primera, ('OFICIO_DELEGACION',)).status_code, 200)  # sin reportes: regla solo de PEG
         self.assertIn('OFICIO_PAGO_EMITIDO', self.eventos())
-        self.assertEqual(self.pagar(primera, forma_pago='CHEQUE', referencia='0001234').status_code, 200)
+        self.assertEqual(self.pagar(primera).status_code, 200)
         r = self.preparar(segunda)
         self.assertIn('evaluación final', str(r.data))
         Reporte.objects.create(solicitud=self.solicitud, tipo='FINAL', actividades='Listo', archivo=pdf())
         Inspeccion.objects.create(solicitud=self.solicitud, modalidad='CAMPO', obligacion='FINAL', fecha=self.hoy,
                                   resultado='CUMPLE', formato=pdf())
-        self.assertEqual(self.client.post(f'/api/ministraciones/{segunda}/turnar/').status_code, 200)
+        self.assertEqual(self.preparar(segunda).status_code, 200)
 
 
 class ReintegrosTests(BaseFinanzas):
@@ -275,6 +278,7 @@ class ReintegrosTests(BaseFinanzas):
         otra = Solicitud(
             convocatoria=convocatoria, tipo_persona='Persona física', nombres='EJIDO', primer_apellido='prueba',
             telefono='7220000000', correo='otro@correo.mx', delegacion='Toluca',
+            datos_programa={'concepto': 'plantacion', 'superficie': 5},  # RO PS 7.2: Plantaciones pide concepto y superficie
         )
         with self.assertRaisesMessage(Exception, 'bloqueo por el reintegro'):
             otra.full_clean()

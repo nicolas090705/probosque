@@ -33,7 +33,8 @@ class MinistracionSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'solicitud', 'folio', 'folio_proyecto', 'numero', 'de_total', 'esquema', 'monto', 'estado',
             'estado_texto', 'asignada_el', 'turnada_el', 'forma_pago', 'forma_pago_texto', 'importe', 'referencia',
-            'pagada_el', 'comprobante', 'notificada_el', 'soportes', 'pendientes',
+            'pagada_el', 'comprobante', 'notificada_el', 'soportes', 'pendientes', 'justificacion_cheque', 'visto_bueno_cheque',
+            'recibida', 'recibida_el', 'nota_recepcion',
         ]
 
     def get_pendientes(self, ministracion):
@@ -59,6 +60,14 @@ class RegistrarPagoSerializer(serializers.Serializer):
     referencia = serializers.CharField(help_text='Número de cheque o clave de rastreo de la transferencia.')
     pagada_el = serializers.DateField()
     comprobante = serializers.FileField(help_text='Copia del cheque o comprobante del depósito (PDF).')
+    justificacion_cheque = serializers.CharField(required=False, allow_blank=True, help_text='Plantaciones, solo con cheque.')
+    visto_bueno_cheque = serializers.FileField(required=False, help_text='Plantaciones, solo con cheque (PDF).')
+
+
+class ConfirmarPagoSerializer(serializers.Serializer):
+    """Cuerpo de POST /api/ministraciones/<id>/confirmar/ (con el token de la persona beneficiaria)"""
+    recibida = serializers.BooleanField()
+    nota = serializers.CharField(required=False, allow_blank=True, help_text='Obligatoria si contesta que no lo recibió.')
 
 
 class ReintegroSerializer(serializers.ModelSerializer):
@@ -67,16 +76,43 @@ class ReintegroSerializer(serializers.ModelSerializer):
     folio_proyecto = serializers.CharField(source='solicitud.folio_proyecto', read_only=True)
     causa_texto = serializers.CharField(source='get_causa_display', read_only=True)
     soportes = serializers.SerializerMethodField()
+    situacion = serializers.CharField(read_only=True)
+    nombre = serializers.SerializerMethodField()
+
+    def get_nombre(self, reintegro):
+        s = reintegro.solicitud
+        return ' '.join(filter(None, [s.nombres, s.primer_apellido, s.segundo_apellido]))
 
     class Meta:
         model = Reintegro
         fields = [
             'id', 'solicitud', 'folio', 'folio_proyecto', 'causa', 'causa_texto', 'motivo', 'importe',
+            'plantas_no_establecidas', 'precio_planta',
             'banco', 'clabe', 'titular', 'notificado_el', 'bloqueo', 'determinacion', 'soportes',
+            # Devolución y salida del Listado de Personas Beneficiarias Incumplidas
+            'situacion', 'devuelto_el', 'comprobante_devolucion', 'exclusion_solicitada_el', 'escrito_exclusion',
+            'exclusion_resuelta_el', 'exclusion_aprobada', 'acuerdo_exclusion', 'nombre',
         ]
 
     def get_soportes(self, reintegro):
         return [url_absoluta(self.context, s.archivo) for s in reintegro.soportes.all()]
+
+
+class DevolucionSerializer(serializers.Serializer):
+    """Cuerpo de POST /api/reintegros/<id>/devolucion/ (multipart)."""
+    devuelto_el = serializers.DateField()
+    comprobante = serializers.FileField(help_text='Comprobante del depósito (PDF, JPG o PNG).')
+
+
+class SolicitarExclusionSerializer(serializers.Serializer):
+    """Cuerpo de POST /api/reintegros/<id>/solicitar-exclusion/ (multipart)."""
+    escrito = serializers.FileField(help_text='Escrito libre de la persona (PDF).')
+
+
+class ResolverExclusionSerializer(serializers.Serializer):
+    """Cuerpo de POST /api/reintegros/<id>/resolver-exclusion/ (multipart)."""
+    aprobada = serializers.BooleanField()
+    acuerdo = serializers.FileField(help_text='Acuerdo del Comité de Admisión y Seguimiento (PDF).')
 
 
 class RegistrarReintegroSerializer(serializers.Serializer):
@@ -84,7 +120,10 @@ class RegistrarReintegroSerializer(serializers.Serializer):
     solicitud = serializers.IntegerField()
     causa = serializers.ChoiceField(choices=Reintegro.Causa.choices)
     motivo = serializers.CharField()
-    importe = serializers.DecimalField(max_digits=12, decimal_places=2)
+    importe = serializers.DecimalField(max_digits=12, decimal_places=2, required=False,
+                                       help_text='No se manda en PLANTA_SIN_PLANTAR: se calcula piezas × precio.')
+    plantas_no_establecidas = serializers.IntegerField(required=False, min_value=0)
+    precio_planta = serializers.DecimalField(max_digits=8, decimal_places=2, required=False)
     banco = serializers.CharField()
     clabe = serializers.CharField()
     titular = serializers.CharField()

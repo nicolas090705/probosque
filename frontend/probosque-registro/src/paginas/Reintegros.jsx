@@ -4,7 +4,9 @@ import ZonaArchivo from "../componentes/ZonaArchivo";
 import { useAlmacen } from "../estado/Almacen";
 import { beneficiariosDe } from "../utilidades/contratos";
 import { CAUSAS_REINTEGRO, porSolicitud, totalPagado, validarReintegro } from "../utilidades/finanzas";
+import { PROGRAMA_PS } from "../utilidades/plantaciones";
 import { fechaLarga, pesos } from "../utilidades/reglas";
+import SeguimientoReintegros from "./SeguimientoReintegros";
 import "./Listados.css";
 import "./Contratos.css";
 import "./Formalizacion.css";
@@ -16,17 +18,18 @@ import "../componentes/ReportesCumplimiento.css"; // lista .rc-lista
 // del reintegro con la cuenta de PROBOSQUE, y Django lo notifica por correo. Con una determinación autorizada se
 // registra el bloqueo: la persona ya no puede presentar nuevas solicitudes.
 export default function Reintegros() {
-  const { solicitudes, convocatorias, cargando, leerMinistraciones, leerReintegros } = useAlmacen();
+  const { solicitudes, convocatorias, cargando, leerMinistraciones, leerReintegros, leerValesPlanta } = useAlmacen();
   const [pagadas, setPagadas] = useState(null); // null = cargando
   const [reintegros, setReintegros] = useState([]);
+  const [vales, setVales] = useState([]); // Plantaciones: la planta entregada también se puede requerir
   const [abierta, setAbierta] = useState(null);
   const [aviso, setAviso] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
     let vigente = true;
-    Promise.all([leerMinistraciones("?estado=PAGADA"), leerReintegros()])
-      .then(([m, r]) => vigente && (setPagadas(m), setReintegros(r)))
+    Promise.all([leerMinistraciones("?estado=PAGADA"), leerReintegros(), leerValesPlanta()])
+      .then(([m, r, v]) => vigente && (setPagadas(m), setReintegros(r), setVales(v)))
       .catch((e) => vigente && (setPagadas([]), setError(e.message)));
     return () => {
       vigente = false;
@@ -41,8 +44,14 @@ export default function Reintegros() {
 
   const grupos = porSolicitud(pagadas);
   const filas = beneficiariosDe(convocatorias, solicitudes)
-    .filter((f) => grupos[f.id])
-    .map((f) => ({ ...f, pagado: totalPagado(grupos[f.id]), reintegros: reintegros.filter((r) => r.solicitud === f.id) }));
+    .map((f) => ({
+      ...f,
+      plantaEntregada: f.programa === PROGRAMA_PS
+        ? vales.filter((v) => v.solicitud === f.id && v.estado === "ENTREGADO").reduce((suma, v) => suma + v.cantidad, 0)
+        : 0,
+    }))
+    .filter((f) => grupos[f.id] || f.plantaEntregada > 0)
+    .map((f) => ({ ...f, pagado: totalPagado(grupos[f.id] ?? []), reintegros: reintegros.filter((r) => r.solicitud === f.id) }));
   const filaAbierta = filas.find((f) => f.id === abierta);
 
   return (
@@ -76,11 +85,11 @@ export default function Reintegros() {
       )}
 
       {filas.length === 0 ? (
-        <p className="app-vacio">Todavía no hay personas beneficiarias con pagos: no hay nada que reintegrar.</p>
+        <p className="app-vacio">Todavía no hay personas beneficiarias con pagos o planta entregada: no hay nada que reintegrar.</p>
       ) : (
         <>
           <dl className="li-resumen co-resumen">
-            <div><dt>Con pagos</dt><dd>{filas.length}</dd></div>
+            <div><dt>Con pagos o planta</dt><dd>{filas.length}</dd></div>
             <div><dt>Reintegros requeridos</dt><dd>{reintegros.length}</dd></div>
             <div className="li-resumen--disponible"><dt>Con bloqueo</dt><dd>{reintegros.filter((r) => r.bloqueo).length}</dd></div>
           </dl>
@@ -101,7 +110,10 @@ export default function Reintegros() {
                   <tr key={f.id} className={f.id === abierta ? "fo-fila--abierta" : undefined}>
                     <td className="li-folio">{f.folioProyecto}<small>{f.folio}</small></td>
                     <td>{f.nombre}<small>{nombrePrograma(f.programa)} {f.ejercicio}</small></td>
-                    <td className="li-numero fi-importe">{pesos(f.pagado)}</td>
+                    <td className="li-numero fi-importe">
+                      {pesos(f.pagado)}
+                      {f.plantaEntregada > 0 && <small>{f.plantaEntregada.toLocaleString("es-MX")} plantas</small>}
+                    </td>
                     <td>
                       {f.reintegros.length === 0 ? (
                         "—"
@@ -134,13 +146,21 @@ export default function Reintegros() {
           </div>
         </>
       )}
+
+      <SeguimientoReintegros
+        reintegros={reintegros}
+        onCambio={(nuevo, texto) => {
+          setReintegros((antes) => antes.map((r) => (r.id === nuevo.id ? nuevo : r)));
+          setAviso(texto);
+        }}
+      />
     </div>
   );
 }
 
 // La cuenta de PROBOSQUE la da Finanzas y casi no cambia: se propone la del último reintegro registrado
 const vacio = (ultimo) => ({
-  causa: "", motivo: "", importe: "", banco: ultimo?.banco ?? "", clabe: ultimo?.clabe ?? "", titular: ultimo?.titular ?? "",
+  causa: "", motivo: "", importe: "", plantas: "", precioPlanta: "", banco: ultimo?.banco ?? "", clabe: ultimo?.clabe ?? "", titular: ultimo?.titular ?? "",
   bloqueo: false,
 });
 
@@ -169,6 +189,10 @@ function RequerirReintegro({ fila, ultimo, onCerrar, onRegistrado }) {
       setGuardando(false);
     }
   };
+
+  const porPlanta = datos.causa === "PLANTA_SIN_PLANTAR";
+  // Cada causa solo se ofrece si hay de qué: dinero pagado o planta entregada
+  const causas = Object.entries(CAUSAS_REINTEGRO).filter(([c]) => (c === "PLANTA_SIN_PLANTAR" ? fila.plantaEntregada > 0 : fila.pagado > 0));
 
   const campo = (nombre) => ({
     id: `re-${nombre}`,
@@ -218,15 +242,31 @@ function RequerirReintegro({ fila, ultimo, onCerrar, onRegistrado }) {
             <label htmlFor="re-causa">Causa</label>
             <select {...campo("causa")}>
               <option value="">Elige...</option>
-              {Object.entries(CAUSAS_REINTEGRO).map(([valor, texto]) => <option key={valor} value={valor}>{texto}</option>)}
+              {causas.map(([valor, texto]) => <option key={valor} value={valor}>{texto}</option>)}
             </select>
             {mensaje("causa")}
           </div>
-          <div className="app-campo">
-            <label htmlFor="re-importe">Importe a reintegrar (MXN)</label>
-            <input type="number" min="0" step="0.01" max={fila.pagado} {...campo("importe")} />
-            {mensaje("importe")}
-          </div>
+          {porPlanta ? (
+            <>
+              <div className="app-campo">
+                <label htmlFor="re-plantas">Plantas sin establecer (se entregaron {fila.plantaEntregada.toLocaleString("es-MX")})</label>
+                <input type="number" min="1" step="1" max={fila.plantaEntregada} {...campo("plantas")} />
+                {mensaje("plantas")}
+              </div>
+              <div className="app-campo">
+                <label htmlFor="re-precioPlanta">Precio oficial o costo de producción por planta (MXN)</label>
+                <input type="number" min="0" step="0.01" {...campo("precioPlanta")} />
+                <small>Importe a reintegrar: {pesos(Number(datos.plantas) * Number(datos.precioPlanta) || 0)}</small>
+                {mensaje("precioPlanta")}
+              </div>
+            </>
+          ) : (
+            <div className="app-campo">
+              <label htmlFor="re-importe">Importe a reintegrar (MXN)</label>
+              <input type="number" min="0" step="0.01" max={fila.pagado} {...campo("importe")} />
+              {mensaje("importe")}
+            </div>
+          )}
           <div className="app-campo fo-ancho">
             <label htmlFor="re-motivo">Motivo (lo verá la persona beneficiaria)</label>
             <textarea rows={3} {...campo("motivo")} />

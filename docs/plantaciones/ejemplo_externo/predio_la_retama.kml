@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Predio ficticio de unas 3 ha en Amecameca, para probar el registro de una persona externa. -->
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>Rancho La Retama (ejemplo)</name>
+    <Placemark>
+      <name>Rancho La Retama</name>
+      <Polygon><outerBoundaryIs><LinearRing><coordinates>
+        -98.730000,19.090000,0 -98.728350,19.090000,0 -98.728350,19.088434,0 -98.730000,19.088434,0 -98.730000,19.090000,0
+      </coordinates></LinearRing></outerBoundaryIs></Polygon>
+    </Placemark>
+  </Document>
+</kml>

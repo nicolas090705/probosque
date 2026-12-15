@@ -92,6 +92,11 @@ describe("HU-3.3-01 · vale y entrega de planta", () => {
     expect(validarVale({ vivero: "Santa Cruz", especies: "Pino", cantidad: "1100" })).toEqual({});
   });
 
+  it("en Plantaciones la planta se elige del inventario", () => {
+    expect(Object.keys(validarVale({ cantidad: "100" }, true))).toEqual(["existencia"]);
+    expect(validarVale({ existencia: "3", cantidad: "100" }, true)).toEqual({});
+  });
+
   const vale = { emitidoEl: "2026-11-20", fechaLimite: "2026-12-20", cartaCompromisoUrl: null };
 
   it("sin contrato formalizado la entrega pide la carta compromiso", () => {

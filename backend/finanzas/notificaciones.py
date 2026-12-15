@@ -64,7 +64,7 @@ def avisar_pago_realizado(ministracion):
         f'Importe: ${ministracion.importe:,.2f}\n'
         f'Fecha del pago: {ministracion.pagada_el:%d/%m/%Y}\n\n'
         f'{como}\n\n'
-        f'Consulte sus pagos y sus comprobantes al iniciar sesión en {settings.FRONTEND_URL}/#/estatus?pestana=pagos.\n\n'
+        f'Consulte su comprobante y confirme si recibió el pago en {settings.FRONTEND_URL}/#/estatus?pestana=pagos.\n\n'
         f'Este correo se generó automáticamente; no lo responda.'
     )
     return _enviar(f'PROBOSQUE · Pago realizado · {s.folio_proyecto}', mensaje, s, 'pago realizado')

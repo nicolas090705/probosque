@@ -61,6 +61,30 @@ class ReglasDeLaSesionTests(SimpleTestCase):
         # Guardabosques: 5 días hábiles
         self.assertIn('5 días hábiles', self.error('guardabosques', convocada_el='2026-12-10')['convocada_el'][0])
 
+    def votar(self, votos):
+        s = self.sesion('plantaciones')
+        for a in s['asistentes']:
+            a['voto'] = votos.get(a['clave'], 'ABSTENCION')
+        return revisar_sesion('plantaciones', s, hoy=HOY)
+
+    def test_se_aprueba_por_mayoria_y_el_empate_lo_decide_la_presidencia(self):
+        limpia = self.votar({'PRESIDENCIA': 'EN_CONTRA', 'SECRETARIA': 'A_FAVOR', 'VOCAL_1': 'A_FAVOR'})
+        self.assertEqual((limpia['votacion']['A_FAVOR'], limpia['votacion']['EN_CONTRA']), (2, 1))
+        self.assertFalse(limpia['votacion']['voto_de_calidad'])
+        # 1 a 1: cuenta el voto de calidad de la Presidencia (RO PS 9.4.1)
+        self.assertTrue(self.votar({'PRESIDENCIA': 'A_FAVOR', 'SECRETARIA': 'EN_CONTRA'})['votacion']['voto_de_calidad'])
+        for votos in ({'PRESIDENCIA': 'EN_CONTRA', 'SECRETARIA': 'A_FAVOR'}, {'SECRETARIA': 'EN_CONTRA'}, {}):
+            with self.assertRaisesMessage(ValidationError, 'El listado no se aprobó'):
+                self.votar(votos)
+
+    def test_todos_votan_menos_las_personas_invitadas(self):
+        s = self.sesion('plantaciones')
+        s['asistentes'][0]['voto'] = ''
+        with self.assertRaisesMessage(ValidationError, 'Falta el voto de: Presidencia'):
+            revisar_sesion('plantaciones', s, hoy=HOY)
+        limpia = revisar_sesion('plantaciones', self.sesion('plantaciones'), hoy=HOY)
+        self.assertLessEqual({a['voto'] for a in limpia['asistentes'] if a['calidad'] != 'VOZ_Y_VOTO'}, {''})
+
     def test_datos_obligatorios_y_fecha_ya_celebrada(self):
         errores = self.error(numero='', lugar='', hora='', fecha='2026-12-16')
         self.assertLessEqual({'numero', 'lugar', 'hora', 'fecha'}, set(errores))
@@ -101,6 +125,20 @@ class ListadoConSesionTests(pruebas_aprobacion.FlujoAprobacionTests):
         self.assertGreaterEqual(sesion['quorum']['presentes'], sesion['quorum']['requerido'])
         r = self.client.post('/api/listados/reabrir/', {'convocatoria': self.convocatoria.id}, format='json')
         self.assertEqual(r.data['listado']['sesion'], {})
+
+    def firmar(self, *claves):
+        return self.client.post('/api/listados/firmar-acta/',
+                                {'convocatoria': self.convocatoria.id, 'claves': claves}, format='json')
+
+    def test_firman_el_acta_quienes_asistieron(self):
+        self.assertEqual(self.firmar('PRESIDENCIA').status_code, 400)  # todavía no hay sesión
+        asistentes = self.llevar_a_beneficiario().data['listado']['sesion']['asistentes']
+        self.assertEqual([a['clave'] for a in asistentes if a.get('firmada_el')], ['SECRETARIA'])  # levanta el acta
+        r = self.firmar('PRESIDENCIA', 'VOCAL_1')
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(sum(1 for a in r.data['sesion']['asistentes'] if a.get('firmada_el')), 3)
+        self.assertIn('ya firmaron', str(self.firmar('PRESIDENCIA').data))
+        self.assertIn('quien asistió', str(self.firmar('VOCAL_99').data))
 
     def test_la_pantalla_pide_la_integracion_del_comite(self):
         r = self.client.get('/api/listados/comite/?programa=restauracion')

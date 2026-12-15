@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asignarPresupuesto, folioProyecto, ordenCronologico, ordenPrioridad, quorumDe, RESULTADO } from "./listados";
+import { asignarPresupuesto, folioProyecto, ordenCronologico, ordenPrioridad, quorumDe, RESULTADO, votacionDe } from "./listados";
 
 describe("asignarPresupuesto", () => {
   it("aprueba en orden y va restando del techo presupuestal", () => {
@@ -166,5 +166,21 @@ describe("quórum de la sesión del Comité (RO 9.4.2)", () => {
     const peg = { ...comite, obligatorios: ["PRESIDENCIA", "SECRETARIA"], minimo_presentes: "alguno" };
     expect(quorumDe(peg, asistieron("SECRETARIA", "VOCAL_1", "VOCAL_2")).hay).toBe(true);
     expect(quorumDe(peg, asistieron("VOCAL_1", "VOCAL_2")).faltan).toEqual(["Presidencia", "Secretaría Técnica"]);
+  });
+});
+
+describe("votacionDe (RO 9.4.1)", () => {
+  const comite = { integrantes: ["PRESIDENCIA", "SECRETARIA", "VOCAL_1", "OIC"].map((clave) => ({ clave, calidad: clave === "OIC" ? "SOLO_VOZ" : "VOZ_Y_VOTO" })) };
+  const con = (votos) => votacionDe(comite, Object.fromEntries(Object.entries(votos).map(([k, voto]) => [k, { asistio: true, voto }])));
+
+  it("gana la mayoría y en empate decide la Presidencia", () => {
+    expect(con({ PRESIDENCIA: "EN_CONTRA", SECRETARIA: "A_FAVOR", VOCAL_1: "A_FAVOR" }).aprobado).toBe(true);
+    expect(con({ PRESIDENCIA: "A_FAVOR", SECRETARIA: "EN_CONTRA" }).aprobado).toBe(true);
+    expect(con({ PRESIDENCIA: "EN_CONTRA", SECRETARIA: "A_FAVOR" }).aprobado).toBe(false);
+  });
+
+  it("no espera el voto de las personas invitadas", () => {
+    expect(con({ PRESIDENCIA: "A_FAVOR", OIC: "" }).faltan).toBe(0);
+    expect(con({ PRESIDENCIA: "" }).faltan).toBe(1);
   });
 });

@@ -13,8 +13,9 @@ from django.db import transaction
 from django.utils import timezone
 
 from .apoyos import (
-    PROGRAMA_MFS, PROGRAMA_PEG, PROGRAMA_RHF, calcular_apoyo_mfs, calcular_apoyo_peg, calcular_apoyo_rhf,
-    hectareas_rhf_del_formulario, validar_formulario_rhf,
+    PROGRAMA_MFS, PROGRAMA_PEG, PROGRAMA_PS, PS_MANTENIMIENTO, PROGRAMA_RHF, calcular_apoyo_mfs, calcular_apoyo_peg, calcular_apoyo_ps,
+    calcular_apoyo_rhf, datos_ps_verificados, hectareas_rhf_del_formulario, plantas_ps, validar_formulario_ps,
+    validar_formulario_rhf,
 )
 from .geo import leer_poligono, leer_poligono_subido
 from .plazos import sumar_dias_habiles
@@ -243,6 +244,13 @@ class Solicitud(models.Model):
                 validar_formulario_rhf(self.datos_programa or {})
             except ValueError as error:
                 raise ValidationError({'datos_programa': str(error)})
+        # RO PS 7.2: concepto de apoyo y superficie mínima y máxima de cada concepto.
+        # Solo al registrar: las solicitudes anteriores a esta regla no se bloquean.
+        if self._state.adding and self.convocatoria_id and self.convocatoria.programa.clave == PROGRAMA_PS:
+            try:
+                validar_formulario_ps(self.datos_programa or {})
+            except ValueError as error:
+                raise ValidationError({'datos_programa': str(error)})
 
     def save(self, *args, **kwargs):
         if self._state.adding and not self.historial:
@@ -263,18 +271,49 @@ class Solicitud(models.Model):
     @property
     def apoyo(self):
         """Monto calculado con las RO: {'conceptos', 'total', 'primera', 'segunda'}.
-        None si el programa aún no tiene cálculo en el backend (por ahora MFS, RHF y PEG)."""
+        None si el programa aún no tiene cálculo en el backend (por ahora MFS, RHF, Plantaciones y PEG)."""
         clave = self.convocatoria.programa.clave
         try:
             if clave == PROGRAMA_MFS:
                 return calcular_apoyo_mfs(self.datos_programa or {})
             if clave == PROGRAMA_RHF:
                 return calcular_apoyo_rhf(self.hectareas_rhf())
+            if clave == PROGRAMA_PS:
+                return calcular_apoyo_ps(self.datos_ps(), solo_planta=self.solo_planta)
             if clave == PROGRAMA_PEG:
                 return calcular_apoyo_peg(self.datos_programa or {})
         except ValueError:
             return None  # solicitudes registradas antes de esta regla
         return None
+
+    @property
+    def planta(self):
+        """Plantaciones: piezas de planta que corresponden según la tabla del 7.2 de sus RO
+        ({'minimo', 'maximo', 'detalle'}). None en los demás programas o si la solicitud es anterior a la regla."""
+        if self.convocatoria.programa.clave != PROGRAMA_PS:
+            return None
+        try:
+            return plantas_ps(self.datos_ps())
+        except ValueError:
+            return None
+
+    def datos_ps(self):
+        """Plantaciones: datos del formulario con la superficie verificada en la visita de campo, si ya se hizo
+        (HU-2.2-02). El monto y la planta se calculan con lo que de verdad es apto, nunca con más de lo pedido."""
+        datos = self.datos_programa or {}
+        diagnostico = getattr(self, 'diagnostico', None)  # relación 1 a 1 que vive en la app aprobacion
+        if diagnostico is None:
+            return datos
+        datos = datos_ps_verificados(datos, diagnostico.superficie_verificada())
+        if diagnostico.sobrevivencia is not None:  # concepto II: la reposición depende de la planta que sigue viva
+            datos = {**datos, 'sobrevivencia': float(diagnostico.sobrevivencia)}
+        return datos
+
+    @property
+    def solo_planta(self):
+        """Plantaciones: el Comité la aprobó sin recurso económico (concepto III, o II sin presupuesto, RO 7.2):
+        recibe planta y acompañamiento, sin ministraciones."""
+        return self.convocatoria.programa.clave == PROGRAMA_PS and self.monto_aprobado == 0
 
     def hectareas_rhf(self):
         """RHF: hectáreas por concepto. Si la Delegación ya hizo la visita de campo (HU-2.2-01), cuentan las
@@ -345,9 +384,12 @@ class Solicitud(models.Model):
         """El Comité la aprueba en el listado definitivo: pasa a BENEFICIARIO con su folio de proyecto y monto."""
         if monto is None or monto < 0:
             raise ValidationError(f'{self.folio}: el monto aprobado no puede ser negativo.')
-        # En MFS el monto lo fija la tabla de las RO (num. 7.2): el Comité no puede aprobar otro
+        # En MFS, RHF y Plantaciones el monto lo fijan las RO (num. 7.2): el Comité no puede aprobar otro
         calculado = self.apoyo
-        if calculado is not None and Decimal(str(calculado['total'])) != Decimal(monto):
+        # RO PS 7.2 II: sin disponibilidad presupuestal el Mantenimiento se apoya solo con planta ($0)
+        solo_planta = (self.convocatoria.programa.clave == PROGRAMA_PS and Decimal(monto) == 0
+                       and (self.datos_programa or {}).get('concepto') == PS_MANTENIMIENTO)
+        if not solo_planta and calculado is not None and Decimal(str(calculado['total'])) != Decimal(monto):
             raise ValidationError(
                 f'{self.folio}: el monto debe ser ${calculado["total"]:,.2f}, el que fijan las Reglas de Operación.'
             )
@@ -358,7 +400,9 @@ class Solicitud(models.Model):
         self.cambiar_estado(
             self.Estado.BENEFICIARIO,
             f'El Comité aprobó la solicitud en el listado definitivo con el folio de proyecto {folio_proyecto} '
-            f'y un apoyo de ${monto:,.2f}. Ya es persona beneficiaria del programa.',
+            + ('y solo con planta y acompañamiento técnico, sin recurso económico (RO PS 7.2)'
+               if self.solo_planta else f'y un apoyo de ${monto:,.2f}')
+            + '. Ya es persona beneficiaria del programa.',
         )
 
     def quitar_del_listado(self):
@@ -448,6 +492,21 @@ def modalidades_mfs(datos):
         valor = (datos or {}).get(campo) or []
         return valor if isinstance(valor, list) else [valor]
     return set(lista('estudiosTecnicos')) | set(lista('certificacionesFsc'))
+
+
+def solicitud_en_tramite(solicitud):
+    """Otra solicitud vigente de la misma persona en el mismo ejercicio, o None. Es la misma persona si usa el mismo
+    correo (en cualquier programa) o si repite nombre completo dentro del mismo programa. Las no factibles y las dadas
+    de baja no cuentan. Regla pedida para el portal; las RO PS solo obligan a informar otros apoyos (8.1.7 q)."""
+    misma = models.Q(correo__iexact=(solicitud.correo or '').strip()) | models.Q(
+        nombres__iexact=(solicitud.nombres or '').strip(),
+        primer_apellido__iexact=(solicitud.primer_apellido or '').strip(),
+        segundo_apellido__iexact=(solicitud.segundo_apellido or '').strip(),
+        convocatoria__programa_id=solicitud.convocatoria.programa_id,
+    )
+    return (Solicitud.objects.filter(misma, convocatoria__fecha_apertura__year=solicitud.convocatoria.fecha_apertura.year)
+            .exclude(estado__in=[Solicitud.Estado.NO_FACTIBLE, Solicitud.Estado.BAJA])
+            .exclude(pk=solicitud.pk).select_related('convocatoria__programa').first())
 
 
 def beneficiaria_anterior_mfs(solicitud):

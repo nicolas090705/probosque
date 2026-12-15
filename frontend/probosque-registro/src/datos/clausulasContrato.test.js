@@ -67,9 +67,16 @@ describe("contrato y fundamento legal", () => {
     expect(fundamentoPorOmision("restauracion", 2026)).toContain("8.1.7");
   });
 
+  it("Plantaciones usa sus ocho cláusulas con los numerales de sus RO", () => {
+    expect(clausulas("plantaciones")).toHaveLength(8);
+    expect(clausulas("plantaciones").join(" ")).toContain("último día hábil de septiembre");
+    expect(clausulas("plantaciones").join(" ")).toContain("menos del 70% de la superficie");
+    expect(fundamentoPorOmision("plantaciones", 2026)).toContain("Plantaciones Sustentables");
+  });
+
   it("los demás programas conservan las cláusulas generales del equipo", () => {
-    expect(clausulas("plantaciones")[0]).toMatch(/^PRIMERA\. Objeto/);
-    expect(clausulas("plantaciones").join(" ")).toContain("QUINTA. Vigencia");
-    expect(fundamentoPorOmision("plantaciones", 2026)).toContain("Convocatoria vigente");
+    expect(clausulas("guardabosques")[0]).toMatch(/^PRIMERA\. Objeto/);
+    expect(clausulas("guardabosques").join(" ")).toContain("QUINTA. Vigencia");
+    expect(fundamentoPorOmision("guardabosques", 2026)).toContain("Convocatoria vigente");
   });
 });

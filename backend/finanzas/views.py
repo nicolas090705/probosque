@@ -11,11 +11,14 @@ from rest_framework.response import Response
 
 from registro.models import Solicitud
 
-from .models import Ministracion, Reintegro, Sancion, SoporteMinistracion, SoporteReintegro, asignar_esquema, esquemas_de
+from .models import (
+    Ministracion, Reintegro, Sancion, SoporteMinistracion, SoporteReintegro, ajustar_segunda_ps, asignar_esquema, esquemas_de,
+)
 from .notificaciones import avisar_pago_disponible, avisar_pago_realizado, avisar_reintegro
 from .serializers import (
-    AsignarEsquemaSerializer, LevantarSancionSerializer, MinistracionSerializer, RegistrarPagoSerializer,
-    RegistrarReintegroSerializer, ReintegroSerializer, SancionSerializer, SubirSoporteSerializer,
+    AsignarEsquemaSerializer, ConfirmarPagoSerializer, DevolucionSerializer, LevantarSancionSerializer, MinistracionSerializer, RegistrarPagoSerializer,
+    RegistrarReintegroSerializer, ReintegroSerializer, ResolverExclusionSerializer, SancionSerializer,
+    SolicitarExclusionSerializer, SubirSoporteSerializer,
 )
 
 
@@ -40,7 +43,8 @@ class MinistracionViewSet(viewsets.ReadOnlyModelViewSet):
       POST /api/ministraciones/<id>/turnar/                 → HU-4.1-02 turna la solicitud de cheque a Finanzas
       POST /api/ministraciones/<id>/pagar/ multipart        → HU-4.1-03 Finanzas registra el cheque o depósito
       POST /api/ministraciones/<id>/notificar/              → HU-4.1-04 la Ventanilla avisa a la persona
-      GET  /api/ministraciones/mias/  (con token)           → la persona beneficiaria consulta sus pagos"""
+      GET  /api/ministraciones/mias/  (con token)           → la persona beneficiaria consulta sus pagos
+      POST /api/ministraciones/<id>/confirmar/ (con token)  → la persona dice si recibió el pago"""
 
     queryset = Ministracion.objects.select_related('solicitud__convocatoria__programa').prefetch_related('soportes')
     serializer_class = MinistracionSerializer
@@ -108,12 +112,14 @@ class MinistracionViewSet(viewsets.ReadOnlyModelViewSet):
         if motivos:
             raise error_400(motivos)
         with transaction.atomic():
+            ajuste = ajustar_segunda_ps(ministracion)  # Plantaciones: parte proporcional a lo ejecutado (RO PS 7.2)
             ministracion.estado = Ministracion.Estado.EN_TRAMITE
             ministracion.turnada_el = timezone.localdate()
             ministracion.save(update_fields=['estado', 'turnada_el'])
             ministracion.solicitud.anotar(
                 f'El Área Responsable del Programa integró los soportes de la solicitud de cheque de la ministración '
-                f'{ministracion.numero} (${ministracion.monto:,.2f}) y la turnó a la Dirección de Administración y Finanzas.',
+                f'{ministracion.numero} (${ministracion.monto:,.2f}) y la turnó a la Dirección de Administración y Finanzas.'
+                f'{ajuste}',
                 evento='SOLICITUD_CHEQUE_TURNADA',
             )
         return self.respuesta(ministracion)
@@ -162,6 +168,22 @@ class MinistracionViewSet(viewsets.ReadOnlyModelViewSet):
             raise PermissionDenied('Esta cuenta no está ligada a una solicitud aprobada.')
         return Response(self.get_serializer(self.get_queryset().filter(solicitud=solicitud), many=True).data)
 
+    @extend_schema(request=ConfirmarPagoSerializer, responses=MinistracionSerializer)
+    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticated])
+    def confirmar(self, request, pk=None):
+        """POST /api/ministraciones/<id>/confirmar/ (con token): la persona beneficiaria dice si recibió el pago."""
+        ministracion = self.get_object()
+        if getattr(request.user, 'beneficiario', None) != ministracion.solicitud:
+            raise PermissionDenied('Ese pago es de otra solicitud.')
+        datos = ConfirmarPagoSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        try:
+            with transaction.atomic():
+                ministracion.confirmar_recepcion(datos.validated_data['recibida'], datos.validated_data.get('nota', ''))
+        except DjangoValidationError as error:
+            raise ValidationError(getattr(error, 'message_dict', {'non_field_errors': error.messages}))
+        return self.respuesta(ministracion)
+
     # ---------- HU-4.1-04 ----------
 
     @extend_schema(request=None, responses=MinistracionSerializer)
@@ -203,6 +225,8 @@ class ReintegroViewSet(viewsets.GenericViewSet, mixins.ListModelMixin):
         reintegro = Reintegro(solicitud=solicitud, **d)
         reintegro.motivo = reintegro.motivo.strip()
         reintegro.clabe = reintegro.clabe.strip()
+        if reintegro.causa == Reintegro.Causa.PLANTA_SIN_PLANTAR:
+            reintegro.importe = reintegro.importe_por_planta()
         validar(reintegro)
         if not soportes:
             raise ValidationError({'soportes': ['Adjunta al menos un soporte (por ejemplo, el acuerdo del Comité).']})
@@ -226,6 +250,37 @@ class ReintegroViewSet(viewsets.GenericViewSet, mixins.ListModelMixin):
         respuesta = self.get_serializer(reintegro).data
         respuesta['correo_enviado'] = avisar_reintegro(reintegro)
         return Response(respuesta, status=status.HTTP_201_CREATED)
+
+    def _paso(self, request, serializer, accion):
+        """Un paso de la devolución o de la salida del Listado de Incumplidas: valida, ejecuta y regresa el reintegro."""
+        reintegro = self.get_object()
+        datos = serializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        try:
+            accion(reintegro, datos.validated_data)
+        except DjangoValidationError as error:
+            raise ValidationError(getattr(error, 'message_dict', {'non_field_errors': error.messages}))
+        return Response(self.get_serializer(reintegro).data)
+
+    @extend_schema(request={'multipart/form-data': DevolucionSerializer}, responses=ReintegroSerializer)
+    @action(detail=True, methods=['post'])
+    def devolucion(self, request, pk=None):
+        """HU-4.2-01 · Registra que la persona ya devolvió el dinero (fecha y comprobante del depósito)."""
+        return self._paso(request, DevolucionSerializer,
+                          lambda r, d: r.registrar_devolucion(d['devuelto_el'], d['comprobante']))
+
+    @extend_schema(request={'multipart/form-data': SolicitarExclusionSerializer}, responses=ReintegroSerializer)
+    @action(detail=True, methods=['post'], url_path='solicitar-exclusion')
+    def solicitar_exclusion(self, request, pk=None):
+        """RO PS 8.1.9 · La persona pide salir del Listado de Personas Beneficiarias Incumplidas (escrito libre)."""
+        return self._paso(request, SolicitarExclusionSerializer, lambda r, d: r.solicitar_exclusion(d['escrito']))
+
+    @extend_schema(request={'multipart/form-data': ResolverExclusionSerializer}, responses=ReintegroSerializer)
+    @action(detail=True, methods=['post'], url_path='resolver-exclusion')
+    def resolver_exclusion(self, request, pk=None):
+        """RO PS 8.1.9 · El Comité aprueba o niega la salida, con su acuerdo en PDF."""
+        return self._paso(request, ResolverExclusionSerializer,
+                          lambda r, d: r.resolver_exclusion(d['aprobada'], d['acuerdo']))
 
     @extend_schema(responses=ReintegroSerializer(many=True))
     @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])

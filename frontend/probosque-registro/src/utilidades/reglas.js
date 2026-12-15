@@ -117,3 +117,20 @@ export function solicitudDelMismoPredio(solicitudes, convocatoriaId, nombrePredi
     ) ?? null
   );
 }
+
+// Página de inicio: de cada programa se muestran sus convocatorias abiertas o próximas y, si no hay ninguna, solo la
+// última que cerró. Así un programa no sale repetido con todas las convocatorias que ya terminaron. Si hubiera dos
+// abiertas (la regla de publicación ya no lo permite), sale la que todavía no tiene listado aprobado por el Comité.
+export function convocatoriasParaInicio(convocatorias, hoy = hoyISO(), conListadoAprobado = () => false) {
+  const recientes = [...convocatorias].sort((a, b) => b.fechaClausura.localeCompare(a.fechaClausura) || b.id - a.id);
+  const vigente = (c) => estadoConvocatoria(c, hoy) !== "cerrada";
+  return recientes.filter((c) => {
+    const delPrograma = recientes.filter((x) => x.programa === c.programa);
+    if (estadoConvocatoria(c, hoy) === "abierta") {
+      const abiertas = delPrograma.filter((x) => estadoConvocatoria(x, hoy) === "abierta");
+      return c === (abiertas.find((x) => !conListadoAprobado(x)) ?? abiertas[0]);
+    }
+    if (vigente(c)) return true;
+    return !delPrograma.some(vigente) && delPrograma[0] === c;
+  });
+}

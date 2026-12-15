@@ -31,6 +31,7 @@ describe("camposDeConvocatoria", () => {
       "servicios-ambientales",
       "manejo-forestal",
       "capturando-carbono",
+      "guardabosques",
     ]);
 
     expect(

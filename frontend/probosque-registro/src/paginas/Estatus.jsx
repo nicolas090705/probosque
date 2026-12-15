@@ -150,6 +150,7 @@ export function DetalleSolicitud({ solicitud, onReenviar }) {
             : "Tu solicitud ya fue dictaminada."}
         </p>
         <Link className="app-boton" to={`/acuse/${solicitud.folio}`}>Ver acuse (PDF)</Link>
+        <Link className="app-boton" to={`/copia-solicitud/${solicitud.folio}`}>Copia de mi solicitud (PDF)</Link>
       </div>
 
       <ol className="ruta">
@@ -377,6 +378,7 @@ export default function Estatus() {
                 <Pendiente>Los datos bancarios de {solicitud.folio} se capturan con la cuenta de esa solicitud.</Pendiente>
               ) : (
                 <DatosBancarios
+                  conClabe={solicitud.programa === "plantaciones"}
                   mancomunada={solicitud.programa === "manejo-forestal" && solicitud.tipoPersona === "Núcleo Agrario"}
                 />
               ))}

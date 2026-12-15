@@ -103,3 +103,20 @@ export function quorumDe(comite, asistencia) {
     hay: presentes >= comite.quorum && faltan.length === 0,
   };
 }
+
+// RO 9.4.1 · Votación del listado: votan las personas con voz y voto y el empate lo decide la Presidencia.
+// Django hace la misma cuenta (aprobacion/comite.py, contar_votos); aquí es para verla mientras se captura.
+export const VOTO = { A_FAVOR: "A favor", EN_CONTRA: "En contra", ABSTENCION: "Abstención" };
+
+export function votacionDe(comite, asistencia) {
+  const votan = comite.integrantes.filter((i) => i.calidad === "VOZ_Y_VOTO" && asistencia[i.clave]?.asistio);
+  const cuantos = (voto) => votan.filter((i) => asistencia[i.clave].voto === voto).length;
+  const [aFavor, enContra, abstenciones] = Object.keys(VOTO).map(cuantos);
+  const presidencia = asistencia.PRESIDENCIA?.asistio ? asistencia.PRESIDENCIA.voto : "";
+  return {
+    aFavor, enContra, abstenciones,
+    faltan: votan.length - aFavor - enContra - abstenciones,
+    empate: aFavor === enContra,
+    aprobado: aFavor === enContra ? presidencia === "A_FAVOR" : aFavor > enContra,
+  };
+}

@@ -102,7 +102,9 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
   const puntosPorTabla = tablas.map((t) => puntosDeTabla(t, respuestas[t.clave] ?? {}));
   const conPuntos = tablas.map((t, i) => [t, puntosPorTabla[i]]).filter(([t]) => t.tipo !== "obligatoria");
   const puntaje = conPuntos.length ? conPuntos.reduce((a, [, p]) => a + p, 0) / conPuntos.length : null;
-  const esRhf = evaluacion?.programa === "restauracion";
+  // Restauración y Plantaciones: el dictamen parte del Diagnóstico Técnico de la visita de campo
+  const esPs = evaluacion?.programa === "plantaciones"; // su puntaje sí ordena el listado
+  const esRhf = ["restauracion", "plantaciones"].includes(evaluacion?.programa);
   const incumplidos = obligatoriosIncumplidos(tablas, respuestas);
 
   const numeroArbolada = arbolada === "" ? null : Number(arbolada);
@@ -136,8 +138,8 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
         <h1 className="ps-titulo">Dictamen técnico</h1>
         <p className="ps-entrada">
           Revisa el polígono de cada solicitud, califícala con los criterios de las Reglas de Operación (Manejo
-          Forestal Sustentable num. 8.1.1.3; Restauración Hidrológico-Forestal num. 8.1.1.1 y 8.1.2, a partir del
-          Diagnóstico Técnico de la visita de campo) y emite la opinión técnica sobre su procedencia.
+          Forestal Sustentable num. 8.1.1.3; Restauración Hidrológico-Forestal y Plantaciones Sustentables num. 8.1.1.1
+          y 8.1.2, a partir del Diagnóstico Técnico de la visita de campo) y emite la opinión técnica sobre su procedencia.
         </p>
       </header>
 
@@ -258,8 +260,17 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
                         <dd>${Number(evaluacion.apoyo.total).toLocaleString("es-MX", { minimumFractionDigits: 2 })}</dd>
                       </div>
                     )}
+                    {evaluacion.planta && (
+                      <div className="dt-dato">
+                        <dt>Planta que corresponde (RO 7.2)</dt>
+                        <dd>{evaluacion.planta.minimo.toLocaleString("es-MX")} a {evaluacion.planta.maximo.toLocaleString("es-MX")} piezas</dd>
+                      </div>
+                    )}
+                    {evaluacion.diagnostico.desviaciones && (
+                      <div className="dt-dato"><dt>Desviaciones anotadas en campo</dt><dd>{evaluacion.diagnostico.desviaciones}</dd></div>
+                    )}
                     <div className="dt-dato">
-                      <dt>Resultado de campo</dt>
+                      <dt>Dictamen técnico de la visita de campo</dt>
                       <dd className={evaluacion.diagnostico.resultado === "FACTIBLE" ? "" : "dt-alerta"}>
                         {evaluacion.diagnostico.resultado === "FACTIBLE" ? "Factible" : "No factible"}
                       </dd>
@@ -288,11 +299,12 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
                     </div>
                     <div className="dt-dato">
                       <dt>Sobreposición con otros predios</dt>
-                      <dd className={evaluacion.sobreposiciones.length ? "dt-alerta" : ""}>
+                      <dd className={evaluacion.sobreposiciones.length && !evaluacion.sobreposiciones_informativas ? "dt-alerta" : ""}>
                         {evaluacion.superficie_total === null
                           ? "Sin polígono: no se puede revisar"
                           : evaluacion.sobreposiciones.length
-                            ? `Se encima con ${evaluacion.sobreposiciones.join(", ")}`
+                            ? `Se encima con ${evaluacion.sobreposiciones.join(", ")}` +
+                              (evaluacion.sobreposiciones_informativas ? " (revisar: en un mantenimiento es la plantación anterior)" : "")
                             : "Ninguna"}
                       </dd>
                     </div>
@@ -366,8 +378,12 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
                   ))}
 
                   <p className="dt-total" aria-live="polite">
-                    {esRhf ? "Criterios de preferencia" : "Puntaje"}: <strong>{puntaje === null ? "—" : puntaje.toFixed(2)}</strong>
-                    {esRhf ? "% cumplidos (el Comité los consulta; el listado va por fecha de registro, RO 8.1.2 n)" : " de 100"}
+                    {esRhf && !esPs ? "Criterios de preferencia" : "Puntaje"}: <strong>{puntaje === null ? "—" : puntaje.toFixed(2)}</strong>
+                    {esPs
+                      ? " de 100: ordena el listado del Comité (RO PS 8.1.2)"
+                      : esRhf
+                        ? "% cumplidos (el Comité los consulta; el listado va por fecha de registro, RO 8.1.2 n)"
+                        : " de 100"}
                     {!esRhf && tablas.length > 1 && " (promedio de las tablas)"}
                     {sinContestar > 0 && <span> · faltan {sinContestar} criterio(s) por contestar</span>}
                   </p>

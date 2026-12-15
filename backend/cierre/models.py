@@ -20,7 +20,7 @@ from django.db import models
 from django.db.models import Sum
 from django.utils import timezone
 
-from aprobacion.models import DiagnosticoTecnico, es_rhf
+from aprobacion.models import DiagnosticoTecnico, es_ps, es_rhf
 from finanzas.models import Ministracion, SoporteMinistracion
 from registro.apoyos import PROGRAMA_MFS, RFI_UNO
 from registro.models import Solicitud
@@ -360,7 +360,8 @@ def expediente_de(solicitud):
     [{'etapa', 'documento', 'listo': bool, 'detalle'}]. Lo usan la pantalla y Cierre.clean()."""
     formalizacion = formalizacion_de(solicitud)
     dictamenes = list(solicitud.dictamenes.all())
-    ministraciones = list(solicitud.ministraciones.all())
+    # La segunda ministración de Plantaciones ajustada a $0 no se paga: no detiene el cierre
+    ministraciones = [m for m in solicitud.ministraciones.all() if m.monto]
     pagadas = [m for m in ministraciones if m.estado == Ministracion.Estado.PAGADA]
     reportes = list(solicitud.reportes.all())
     informe_final = any(r.tipo == Reporte.Tipo.FINAL for r in reportes)
@@ -383,6 +384,13 @@ def expediente_de(solicitud):
         {'etapa': 'Finanzas', 'documento': 'Sin reintegros requeridos', 'listo': reintegros == 0,
          'detalle': 'Ninguno' if reintegros == 0 else f'{reintegros} reintegro(s) requerido(s)'},
     ]
+    if solicitud.solo_planta:
+        # Plantaciones sin recurso económico (RO PS 7.2, conceptos II y III): no hay pagos; el apoyo es la planta
+        entregadas = sum(v.cantidad for v in solicitud.vales_planta.filter(entregado_el__isnull=False))
+        lista = [p if p['documento'] != 'Ministraciones pagadas' else {
+            'etapa': 'Seguimiento', 'documento': 'Planta entregada (apoyo sin recurso económico, RO PS 7.2)',
+            'listo': entregadas > 0, 'detalle': f'{entregadas:,} plantas' if entregadas else 'Sin entrega registrada'}
+            for p in lista]
     if not sin_visitas_de_campo(solicitud):
         lista.append({'etapa': 'Cierre', 'documento': 'Verificación técnica final firmada',
                       'listo': bool(verificacion and verificacion.resultado == VerificacionFinal.Resultado.CUMPLE),
@@ -532,6 +540,9 @@ class Certificado(models.Model):
             return
         if es_rhf(self.solicitud):
             raise ValidationError('Las RO de Restauración (8.2) no prevén certificado de graduación: el apoyo se da por '
+                                  'concluido con el cierre del expediente (HU-5.1-01) y su envío al Padrón (HU-5.3-01).')
+        if es_ps(self.solicitud):
+            raise ValidationError('Las RO de Plantaciones (8.2) no prevén certificado de graduación: el apoyo se da por '
                                   'concluido con el cierre del expediente (HU-5.1-01) y su envío al Padrón (HU-5.3-01).')
         cierre = Cierre.objects.filter(solicitud_id=self.solicitud_id).first()
         if cierre is None or cierre.resultado != Cierre.Resultado.CONCLUIDO:

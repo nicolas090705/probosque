@@ -3,6 +3,7 @@ import { nombrePrograma } from "../datos/catalogos";
 import ZonaArchivo from "../componentes/ZonaArchivo";
 import { useAlmacen } from "../estado/Almacen";
 import { beneficiariosDe, firmaTardia, numeroContrato, validarFormalizacion } from "../utilidades/contratos";
+import { PROGRAMA_PS, ultimoDiaHabilDeSeptiembre } from "../utilidades/plantaciones";
 import { fechaLarga, hoyISO } from "../utilidades/reglas";
 import "./Listados.css"; // misma tabla y resumen que los listados del Comité
 import "./Contratos.css";
@@ -187,12 +188,14 @@ function EditorFormalizacion({ fila, formalizacion, onCancelar, onGuardada }) {
 
   // Firmado en línea con su PDF: el contrato firmado es ese, no hace falta subirlo
   const firmadoEnLinea = Boolean(firma?.firmadoEl && firma.contratoUrl);
+  // RO PS 7.2, criterio general 5: en Plantaciones las actividades concluyen el último día hábil de septiembre
+  const tope = fila.programa === PROGRAMA_PS && datos.firmadoEl ? ultimoDiaHabilDeSeptiembre(datos.firmadoEl) : "";
 
   const guardar = async (e) => {
     e.preventDefault();
     const nuevos = validarFormalizacion(
       { ...datos, contratoFirmado: archivo[0] },
-      { envio: fila.envio.fecha, hoy, yaTieneArchivo: Boolean(formalizacion) || firmadoEnLinea, limiteFirma: fila.fechaLimiteFirma }
+      { envio: fila.envio.fecha, hoy, yaTieneArchivo: Boolean(formalizacion) || firmadoEnLinea, limiteFirma: fila.fechaLimiteFirma, tope }
     );
     setErrores(nuevos);
     if (Object.keys(nuevos).length) return;
@@ -332,10 +335,12 @@ function EditorFormalizacion({ fila, formalizacion, onCancelar, onGuardada }) {
               id="fo-limite"
               type="date"
               min={datos.firmadoEl || fila.envio.fecha}
+              max={tope || undefined}
               value={datos.fechaLimite}
               onChange={(e) => setDatos({ ...datos, fechaLimite: e.target.value })}
               aria-invalid={Boolean(errores.fechaLimite)}
             />
+            {tope && <small>A más tardar el {fechaLarga(tope)}: último día hábil de septiembre (RO PS 7.2).</small>}
             {errores.fechaLimite && <small className="fo-error">{errores.fechaLimite}</small>}
           </div>
           <div className="app-campo fo-ancho">

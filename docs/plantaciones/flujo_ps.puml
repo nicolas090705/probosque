@@ -1,0 +1,71 @@
+@startuml flujo_ps
+title Plantaciones Sustentables · flujo con las RO PS 2026
+|Solicitante|
+start
+:Registra la Solicitud Única;
+note right: Concepto I, II o III\ny superficie permitida (7.2)
+|Delegación Regional|
+:Coteja documentos;
+if (¿Completos?) then (no)
+  |Solicitante|
+  :Subsana en 5 días hábiles;
+  |Delegación Regional|
+else (sí)
+endif
+:Programa y registra la visita de campo;
+note right: Concepto II: sobrevivencia de 50% o más,\no acuerdo del Comité (9.4.3)
+|Área responsable|
+:Dictamen técnico y puntaje (8.1.2);
+|Unidad Jurídica|
+:Dictamen jurídico;
+if (¿Factible?) then (no)
+  :Se avisa el motivo;
+  stop
+else (sí)
+endif
+|Comité|
+:Aprueba el listado según el techo;
+if (¿Alcanzó el presupuesto?) then (no)
+  :Lista de espera;
+  note right: Entra por sustitución,\nen orden de prelación (10.2)
+  stop
+else (sí, o solo planta)
+endif
+|Unidad Jurídica|
+:Genera y valida el contrato;
+|Solicitante|
+if (¿Firma en 10 días hábiles?) then (no)
+  |Comité|
+  :Puede dar de baja y sustituir;
+  stop
+else (sí)
+endif
+|Comité|
+:Formaliza (tope: último día hábil de septiembre);
+|Vivero|
+:Emite vales desde el inventario;
+note right: 30 días para recoger;\ndespués se pierde la planta (8.1.7)
+if (¿Lleva dinero?) then (sí)
+  |Finanzas|
+  :Primera ministración (70%);
+else (no: III o solo planta)
+endif
+|Solicitante|
+:Planta y avisa que terminó;
+|Delegación Regional|
+:Verifica en campo;
+if (¿70% o más y planta distribuida?) then (no)
+  |Unidad Jurídica|
+  :Requiere el reintegro y el Listado de Incumplidas;
+  stop
+else (sí)
+endif
+if (¿Lleva dinero?) then (sí)
+  |Finanzas|
+  :Segunda ministración (30% o parte proporcional);
+else (no)
+endif
+|Comité|
+:Cierra el expediente y envía al Padrón Único (8.2);
+stop
+@enduml

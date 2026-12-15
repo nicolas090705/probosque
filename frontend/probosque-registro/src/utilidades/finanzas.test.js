@@ -38,6 +38,14 @@ describe("HU-4.1-03 · registro del pago", () => {
     expect(validarPago(pago, ministracion, sinCuenta).formaPago).toMatch(/datos bancarios/);
     expect(validarPago({ ...pago, formaPago: "CHEQUE" }, ministracion, sinCuenta)).toEqual({});
   });
+
+  it("en Plantaciones el cheque pide la causa y el visto bueno (RO PS 7.1)", () => {
+    const ps = { ...contexto, programa: "plantaciones" };
+    const cheque = { ...pago, formaPago: "CHEQUE" };
+    expect(Object.keys(validarPago(cheque, ministracion, ps))).toEqual(["justificacionCheque", "vistoBuenoCheque"]);
+    expect(validarPago({ ...cheque, justificacionCheque: "Sin banco cercano", vistoBuenoCheque: archivo("vb.pdf") }, ministracion, ps)).toEqual({});
+    expect(validarPago(pago, ministracion, ps)).toEqual({});
+  });
 });
 
 describe("HU-4.2-01 · reintegros", () => {
@@ -55,6 +63,12 @@ describe("HU-4.2-01 · reintegros", () => {
     expect(validarReintegro({ ...reintegro, clabe: "123" }, 12775).clabe).toBeTruthy();
     expect(validarReintegro({ ...reintegro, bloqueo: true }, 12775).determinacion).toMatch(/determinación/);
     expect(validarReintegro({ ...reintegro, soportes: [] }, 12775).soportes).toMatch(/al menos un soporte/);
+  });
+
+  it("planta sin plantar: piezas y precio en lugar del importe (RO PS 8.1.9 c)", () => {
+    const porPlanta = { ...reintegro, causa: "PLANTA_SIN_PLANTAR", importe: "" };
+    expect(Object.keys(validarReintegro(porPlanta, 0))).toEqual(["plantas", "precioPlanta"]);
+    expect(validarReintegro({ ...porPlanta, plantas: "300", precioPlanta: "4.5" }, 0)).toEqual({});
   });
 
   it("suma lo pagado y enmascara la CLABE", () => {

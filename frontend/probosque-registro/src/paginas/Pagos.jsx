@@ -4,6 +4,7 @@ import ZonaArchivo from "../componentes/ZonaArchivo";
 import { useAlmacen } from "../estado/Almacen";
 import { nombreSolicitante } from "../utilidades/resultados";
 import { ETIQUETA_MINISTRACION, TONO_MINISTRACION, nombreMinistracion, validarPago } from "../utilidades/finanzas";
+import { PROGRAMA_PS } from "../utilidades/plantaciones";
 import { fechaLarga, hoyISO, pesos } from "../utilidades/reglas";
 import "./Listados.css";
 import "./Contratos.css";
@@ -112,6 +113,12 @@ export default function Pagos() {
                       <td>
                         <span className={`app-etiqueta ${TONO_MINISTRACION[m.estado] ?? ""}`}>{ETIQUETA_MINISTRACION[m.estado]}</span>
                         {m.pagadaEl && <small>{m.formaPagoTexto} · {m.referencia}</small>}
+                        {m.pagadaEl && (
+                          <small>
+                            {m.recibida ? `La persona lo recibió el ${fechaLarga(m.recibidaEl)}`
+                            : m.recibida === false ? `No lo ha recibido: ${m.notaRecepcion}` : "Falta que la persona confirme si lo recibió"}
+                          </small>
+                        )}
                       </td>
                       <td className="li-numero">
                         <button
@@ -143,7 +150,8 @@ export default function Pagos() {
 function RegistroPago({ ministracion: m, datos, onCerrar, onPagada }) {
   const { soportesDeFormalizacion, registrarPago } = useAlmacen();
   const [cuenta, setCuenta] = useState(undefined); // undefined = cargando · null = sin datos bancarios
-  const [pago, setPago] = useState({ formaPago: "TRANSFERENCIA", importe: String(m.monto), referencia: "", pagadaEl: "" });
+  const [pago, setPago] = useState({ formaPago: "TRANSFERENCIA", importe: String(m.monto), referencia: "", pagadaEl: "", justificacionCheque: "" });
+  const [vistoBueno, setVistoBueno] = useState([]);
   const [comprobante, setComprobante] = useState([]);
   const [errores, setErrores] = useState({});
   const [error, setError] = useState("");
@@ -165,8 +173,8 @@ function RegistroPago({ ministracion: m, datos, onCerrar, onPagada }) {
 
   const registrar = async (e) => {
     e.preventDefault();
-    const datosPago = { ...pago, comprobante: comprobante[0] };
-    const nuevos = validarPago(datosPago, m, { hoy, tieneCuenta: Boolean(cuenta) });
+    const datosPago = { ...pago, comprobante: comprobante[0], vistoBuenoCheque: vistoBueno[0] };
+    const nuevos = validarPago(datosPago, m, { hoy, tieneCuenta: Boolean(cuenta), programa: datos.programa });
     setErrores(nuevos);
     if (Object.keys(nuevos).length) return;
     setGuardando(true);
@@ -245,6 +253,12 @@ function RegistroPago({ ministracion: m, datos, onCerrar, onPagada }) {
             <dd>{m.referencia}</dd>
             <dt>Comprobante</dt>
             <dd><a href={m.comprobanteUrl} target="_blank" rel="noreferrer">{m.comprobanteNombre}</a></dd>
+            {m.justificacionCheque && (
+              <>
+                <dt>Causa del cheque</dt>
+                <dd>{m.justificacionCheque} · <a href={m.vistoBuenoChequeUrl} target="_blank" rel="noreferrer">visto bueno</a></dd>
+              </>
+            )}
             <dt>Aviso al beneficiario</dt>
             <dd>{m.notificadaEl ? `Notificado el ${fechaLarga(m.notificadaEl)}` : "Pendiente (lo envía la Ventanilla)"}</dd>
           </dl>
@@ -286,6 +300,20 @@ function RegistroPago({ ministracion: m, datos, onCerrar, onPagada }) {
               <ZonaArchivo id="pa-comprobante" archivos={comprobante} accept=".pdf" invalida={Boolean(errores.comprobante)} onCambiar={setComprobante} />
               {mensaje("comprobante")}
             </div>
+            {pago.formaPago === "CHEQUE" && datos.programa === PROGRAMA_PS && (
+              <>
+                <div className="app-campo fo-ancho">
+                  <label htmlFor="pa-justificacionCheque">Causa que justifica el cheque (RO PS 7.1)</label>
+                  <textarea rows={2} {...campo("justificacionCheque")} />
+                  {mensaje("justificacionCheque")}
+                </div>
+                <div className="app-campo fo-ancho">
+                  <label htmlFor="pa-vistoBueno">Visto bueno de la Dirección de Restauración y Fomento Forestal (PDF)</label>
+                  <ZonaArchivo id="pa-vistoBueno" archivos={vistoBueno} accept=".pdf" invalida={Boolean(errores.vistoBuenoCheque)} onCambiar={setVistoBueno} />
+                  {mensaje("vistoBuenoCheque")}
+                </div>
+              </>
+            )}
           </div>
           {error && <p className="app-aviso app-aviso--alerta" role="alert">{error}</p>}
           <div className="fo-acciones">

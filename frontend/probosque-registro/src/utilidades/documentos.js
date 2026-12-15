@@ -2,6 +2,7 @@ import { nombrePrograma } from "../datos/catalogos";
 import { clausulasDe, clausulasDePrograma } from "../datos/clausulasContrato";
 import { campoVisible, formatearRespuesta, formularioDePrograma } from "../datos/camposFormulario";
 import { etiquetaCorta } from "./nombresDocumentos";
+import { VOTO } from "./listados";
 import { apoyoDe, fechaLarga, pesos } from "./reglas";
 
 // Documentos oficiales que genera el sistema: el acuse de recepción, el dictamen jurídico y el contrato.
@@ -130,6 +131,8 @@ export function acuseDe({ solicitud, convocatoria, campos }) {
             "(45 días hábiles contados desde la recepción). Después la solicitud pasa al Comité, que aprueba " +
             "los listados según la suficiencia presupuestal.",
           "Consulta el avance en el portal, en “Mis solicitudes”, con este folio.",
+          `Si el Comité aprueba tu solicitud, crearás tu cuenta con estos datos: el folio ${solicitud.folio}, el correo ` +
+            `${r.correo ?? "que registraste"} y una contraseña de al menos 8 caracteres que tú eliges.`,
         ],
       },
     ],
@@ -162,12 +165,14 @@ export function registroDatosDe({ solicitud, convocatoria, campos, firmadoEl = n
     const titulo = campo.seccion ?? "Datos de la solicitud";
     let seccion = secciones.find((x) => x.titulo === titulo);
     if (!seccion) secciones.push((seccion = { titulo, filas: [] }));
-    seccion.filas.push([etiquetaCorta(campo.etiqueta) || campo.id, texto]);
+    // Los nombres se repiten (solicitante, secretario, segunda persona): se dice de quién es cada uno
+    const deQuien = campo.ancho === "tercio" && campo.subseccion ? `${campo.subseccion} · ` : "";
+    seccion.filas.push([`${deQuien}${etiquetaCorta(campo.etiqueta) || campo.id}`, texto]);
   }
   const delegacion = r.delegacion ? `Delegación Regional Forestal ${r.delegacion}` : "Delegación Regional Forestal";
   return {
     archivo: `Registro de datos_${solicitud.folio}.pdf`,
-    titulo: "Registro de datos de la solicitud",
+    titulo: "Copia de la solicitud",
     subtitulo: `${formato} · ${convocatoria ? nombrePrograma(convocatoria.programa) : ""}`,
     folio: solicitud.folio,
     fecha: fechaLarga(solicitud.registradaEl),
@@ -238,6 +243,13 @@ export function obligacionesDe(programa) {
   ];
 }
 
+// Los compromisos tal como están en el contrato: los de las cláusulas con numerales de las RO o los generales
+export function compromisosDelContrato(programa) {
+  const propias = ["restauracion", "plantaciones"].includes(programa) ? clausulasDePrograma(programa) : null;
+  if (!propias) return obligacionesDe(programa);
+  return propias.obligaciones.map(([, texto]) => `${texto[0].toUpperCase()}${texto.slice(1)}`);
+}
+
 // Plantilla automatizada: se llena con los datos del beneficiario, el monto aprobado por el Comité y lo que
 // dicen las Reglas de Operación del programa.
 //   resultado: fila aprobada del listado definitivo ({ folioProyecto, monto, ejercicio })
@@ -257,7 +269,7 @@ export function contratoDe({ solicitud, convocatoria, resultado, contrato, conVa
     (c) => `Modalidad ${c.numero} · ${c.modalidad}: ${moneda(c.monto)}`
   );
   const ministraciones =
-    calculo && calculo.total === monto && calculo.primera != null
+    monto > 0 && calculo && calculo.total === monto && calculo.primera != null
       ? [
           ["Primera ministración", `${moneda(calculo.primera)}, posterior a la firma de este contrato`],
           [
@@ -267,9 +279,9 @@ export function contratoDe({ solicitud, convocatoria, resultado, contrato, conVa
         ]
       : [];
   const segunda = segundaPersonaDe(r);
-  // Restauración: cláusulas con los numerales de sus RO (datos/clausulasContrato.js). Los demás programas
-  // conservan las cláusulas generales de abajo.
-  const reglasRhf = claveProg === "restauracion" ? clausulasDePrograma(claveProg) : null;
+  // Restauración y Plantaciones: cláusulas con los numerales de sus RO (datos/clausulasContrato.js). Los demás
+  // programas conservan las cláusulas generales de abajo.
+  const reglasRhf = ["restauracion", "plantaciones"].includes(claveProg) ? clausulasDePrograma(claveProg) : null;
   const clausulasRhf = reglasRhf && clausulasDe(claveProg, {
     beneficiario,
     predio: r.Nombre_predio ? `"${r.Nombre_predio}"` : "registrado en el expediente",
@@ -286,6 +298,8 @@ export function contratoDe({ solicitud, convocatoria, resultado, contrato, conVa
     subtitulo: `Programa ${programa} · Ejercicio fiscal ${resultado.ejercicio}`,
     folio: contrato.numero,
     fecha: fechaLarga(contrato.generadoEl),
+    // No se dibuja: Django los repite en el correo con el que se envía el contrato
+    compromisos: compromisosDelContrato(claveProg),
     secciones: [
       {
         titulo: "Contrato",
@@ -542,7 +556,7 @@ export function diagnosticoTecnicoDe({ solicitud, convocatoria, diagnostico, gui
         : []),
       ...seccionesDeTablas(guia?.listas, diagnostico.respuestas),
       {
-        titulo: "Resultado de campo",
+        titulo: "Dictamen técnico",
         filas: [
           ["Resultado", factible ? "FACTIBLE" : "NO FACTIBLE"],
           ...(diagnostico.coincidencia != null ? [["Coincidencia con lo declarado", `${diagnostico.coincidencia}% del polígono`]] : []),
@@ -566,7 +580,7 @@ export function diagnosticoTecnicoDe({ solicitud, convocatoria, diagnostico, gui
       ),
       "Persona solicitante o representante",
     ],
-    pie: "Diagnóstico elaborado conforme a las Reglas de Operación vigentes de Restauración Hidrológico-Forestal.",
+    pie: `Diagnóstico elaborado conforme a las Reglas de Operación vigentes de ${nombrePrograma(convocatoria?.programa ?? solicitud.programa)}.`,
   };
 }
 
@@ -576,7 +590,7 @@ export function dictamenTecnicoRhfDe({ solicitud, convocatoria, dictamen, tablas
   return {
     archivo: `Dictamen_tecnico_${solicitud.folio}.pdf`,
     titulo: "Dictamen técnico",
-    subtitulo: "Área Técnica del Programa · Restauración Hidrológico-Forestal",
+    subtitulo: `Área responsable del Programa · ${nombrePrograma(convocatoria?.programa ?? solicitud.programa)}`,
     folio: solicitud.folio,
     fecha: fechaLarga(dictamen.fecha),
     secciones: [
@@ -611,7 +625,7 @@ export function dictamenTecnicoRhfDe({ solicitud, convocatoria, dictamen, tablas
       },
     ],
     firmas: [firmaElectronica("Área Técnica del Programa", dictamen.fecha)],
-    pie: "Dictamen emitido conforme a las Reglas de Operación vigentes de Restauración Hidrológico-Forestal.",
+    pie: `Dictamen emitido conforme a las Reglas de Operación vigentes de ${nombrePrograma(convocatoria?.programa ?? solicitud.programa)}.`,
   };
 }
 
@@ -953,6 +967,7 @@ export function actaSesionComiteDe({ convocatoria, listado, rechazadas = [] }) {
   const secretaria = s.asistentes.find((a) => a.clave === "SECRETARIA");
   const presidencia = s.asistentes.find((a) => a.clave === "PRESIDENCIA");
   const conVoto = s.asistentes.filter((a) => a.calidad === "VOZ_Y_VOTO" && !["SECRETARIA", "PRESIDENCIA"].includes(a.clave));
+  const soloVoz = s.asistentes.filter((a) => a.calidad !== "VOZ_Y_VOTO");
   // Levanta el acta la Secretaría Técnica; en Guardabosques puede sesionar sin ella (RO PEG 9.4.2, "y/o")
   const levanta = secretaria ?? presidencia;
 
@@ -978,7 +993,7 @@ export function actaSesionComiteDe({ convocatoria, listado, rechazadas = [] }) {
       },
       {
         titulo: "Lista de asistencia",
-        filas: s.asistentes.map((a) => [cargoCorto(a.cargo), `${quien(a)} · ${a.calidad === "VOZ_Y_VOTO" ? "voz y voto" : "solo voz"}`]),
+        filas: s.asistentes.map((a) => [cargoCorto(a.cargo), `${quien(a)} · ${a.calidad === "VOZ_Y_VOTO" ? "voz y voto" : "solo voz"}${a.voto ? ` · votó: ${VOTO[a.voto].toLowerCase()}` : ""}`]),
         lista: (s.otros ?? []).map((o) => `Asiste también: ${o.nombre}${o.cargo ? `, ${o.cargo}` : ""}`),
       },
       {
@@ -1001,6 +1016,17 @@ export function actaSesionComiteDe({ convocatoria, listado, rechazadas = [] }) {
           "Clausura de la sesión.",
         ],
       },
+      ...(s.votacion
+        ? [{
+            titulo: "Votación del listado",
+            filas: [
+              ["A favor", String(s.votacion.A_FAVOR)],
+              ["En contra", String(s.votacion.EN_CONTRA)],
+              ["Abstenciones", String(s.votacion.ABSTENCION)],
+              ["Resultado", s.votacion.voto_de_calidad ? "Aprobado por voto de calidad de la Presidencia" : "Aprobado por mayoría de votos"],
+            ],
+          }]
+        : []),
       {
         titulo: "Acuerdos",
         parrafos: [
@@ -1036,11 +1062,14 @@ export function actaSesionComiteDe({ convocatoria, listado, rechazadas = [] }) {
       },
     ],
     firmas: [
-      // Quien levanta el acta la firma electrónicamente al generarla (el día que se aprobó el listado)
-      ...(levanta ? [firmaElectronica(`${quien(levanta)}\n${cargoCorto(levanta.cargo)}`, listado.aprobadoEl)] : []),
-      ...[presidencia, ...conVoto]
+      // Quien levanta el acta la firma al aprobarse el listado; las demás personas, cuando se registra su firma
+      ...(levanta ? [firmaElectronica(`${quien(levanta)}\n${cargoCorto(levanta.cargo)}`, levanta.firmada_el || listado.aprobadoEl)] : []),
+      ...[presidencia, ...conVoto, ...soloVoz]
         .filter((a) => a && a !== levanta)
-        .map((a) => `${quien(a)}\n${cargoCorto(a.cargo)}`),
+        .map((a) => {
+          const texto = `${quien(a)}\n${cargoCorto(a.cargo)}`;
+          return a.firmada_el ? firmaElectronica(texto, a.firmada_el) : texto;
+        }),
     ],
     pie: `Acta de la sesión del ${s.organo}. Constancia de la aprobación del listado definitivo (HU-2.5-01).`,
   };
