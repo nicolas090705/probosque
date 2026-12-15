@@ -13,8 +13,9 @@ from django.db import transaction
 from django.utils import timezone
 
 from .apoyos import (
-    PROGRAMA_MFS, PROGRAMA_PS, PROGRAMA_RHF, calcular_apoyo_mfs, calcular_apoyo_ps, calcular_apoyo_rhf, datos_ps_verificados,
-    hectareas_rhf_del_formulario, plantas_ps, validar_formulario_ps, validar_formulario_rhf,
+    PROGRAMA_MFS, PROGRAMA_PEG, PROGRAMA_PS, PROGRAMA_RHF, calcular_apoyo_mfs, calcular_apoyo_peg, calcular_apoyo_ps,
+    calcular_apoyo_rhf, datos_ps_verificados, hectareas_rhf_del_formulario, plantas_ps, validar_formulario_ps,
+    validar_formulario_rhf,
 )
 from .geo import leer_poligono, leer_poligono_subido
 from .plazos import sumar_dias_habiles
@@ -255,7 +256,7 @@ class Solicitud(models.Model):
     @property
     def apoyo(self):
         """Monto calculado con las RO: {'conceptos', 'total', 'primera', 'segunda'}.
-        None si el programa aún no tiene cálculo en el backend (por ahora MFS, RHF y Plantaciones)."""
+        None si el programa aún no tiene cálculo en el backend (por ahora MFS, RHF, Plantaciones y PEG)."""
         clave = self.convocatoria.programa.clave
         try:
             if clave == PROGRAMA_MFS:
@@ -264,6 +265,8 @@ class Solicitud(models.Model):
                 return calcular_apoyo_rhf(self.hectareas_rhf())
             if clave == PROGRAMA_PS:
                 return calcular_apoyo_ps(self.datos_ps())
+            if clave == PROGRAMA_PEG:
+                return calcular_apoyo_peg(self.datos_programa or {})
         except ValueError:
             return None  # solicitudes registradas antes de esta regla
         return None
@@ -327,6 +330,20 @@ class Solicitud(models.Model):
         self.estado = nuevo
         self.historial = [*self.historial, {'fecha': timezone.localdate().isoformat(), 'estado': nuevo, 'nota': nota}]
         self.save(update_fields=['estado', 'historial', 'limite_subsanacion'])
+
+    @property
+    def segunda_persona(self):
+        """Nombre de la segunda persona beneficiaria que designó (RO, requisitos), o '' si no hay.
+        Núcleo agrario: el secretario(a) o tesorero(a) que eligió en la tabla I.3. Los demás: su nombre aparte
+        (en el FO-PB-501B de MFS va completo en segundaPersonaNombres). Igual que segundaPersonaDe() en React."""
+        datos = self.datos_programa or {}
+        unir = lambda prefijo: ' '.join(str(datos.get(f'{prefijo}{c}') or '').strip()
+                                        for c in ('Nombres', 'PrimerApellido', 'SegundoApellido')).split()
+        cargo = datos.get('segundaPersonaCargo')
+        if cargo:
+            nombre = ' '.join(unir('secretario' if cargo.startswith('Secretario') else 'tesorero'))
+            return ' · '.join(p for p in (nombre, cargo) if p)
+        return ' '.join(unir('segundaPersona'))
 
     def anotar(self, nota, evento=''):
         """Agrega una nota al historial SIN cambiar el estado (por ejemplo, el envío del contrato).
@@ -474,7 +491,8 @@ class Documento(models.Model):
 
     solicitud = models.ForeignKey(Solicitud, on_delete=models.CASCADE, related_name='documentos')
     tipo = models.CharField(max_length=50)  # id del campo en el formulario: 'curp', 'validacionSig'...
-    archivo = models.FileField(upload_to='solicitudes/%Y/%m/')
+    # React lo sube con el nombre del requisito y el folio ("Identificación oficial PEG-2026-0001.pdf"): 255 caracteres
+    archivo = models.FileField(upload_to='solicitudes/%Y/%m/', max_length=255)
     fecha_carga = models.DateTimeField(auto_now_add=True)
 
     TIPO_POLIGONO = 'validacionSig'  # id del campo "Validación de polígonos (SIG)" en React

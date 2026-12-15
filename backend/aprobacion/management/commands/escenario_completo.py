@@ -25,6 +25,8 @@ from rest_framework.test import APIClient
 from registro.geo import leer_poligono_subido
 from registro.management.commands.datos_prueba import SOLICITUDES, clabe_de_prueba
 from registro.models import Convocatoria, Programa, Solicitud
+from aprobacion.models import Formalizacion
+from seguimiento.models import periodos_del_contrato
 
 PROGRAMA = 'restauracion'
 DATOS_EXTRA = {'beneficiadoOtroPrograma': 'No'}  # lo que el formulario de React agrega y datos_prueba no trae
@@ -191,10 +193,14 @@ class Command(BaseCommand):
             'solicitud': sid, 'firmado_el': hoy.isoformat(), 'contrato_firmado': pdf('contrato_firmado.pdf'),
             'fecha_limite_obligaciones': (hoy + timedelta(days=300)).isoformat()}, format='multipart'))
 
-        # 7. Reporte mensual con el formato del sistema (HU-3.1-01)
-        self.paso('Beneficiario envía su reporte mensual', beneficiario.post('/api/reportes/mios/', {
-            'tipo': 'PERIODICO', 'periodo': hoy.strftime('%Y-%m'), 'actividades': 'Obras de conservación de suelo.',
-            'archivo': pdf('reporte.pdf')}, format='multipart'))
+        # 7. Reportes mensuales con el formato del sistema (HU-3.1-01): uno por cada mes de cumplimiento,
+        #    porque el informe final solo se recibe con todos (300 días = 10 meses = 10 reportes)
+        periodos = periodos_del_contrato(Formalizacion.objects.get(solicitud_id=sid))
+        for numero, periodo in enumerate(periodos, start=1):
+            self.paso(f'Beneficiario envía su reporte mensual {numero} de {len(periodos)} ({periodo})',
+                      beneficiario.post('/api/reportes/mios/', {
+                          'tipo': 'PERIODICO', 'periodo': periodo, 'actividades': 'Obras de conservación de suelo.',
+                          'archivo': pdf('reporte.pdf')}, format='multipart'))
 
         # 8. Ministraciones 70% y 30% (HU-4.1-01 a 4.1-04). Antes de la segunda: aviso de término (HU-3.1-01) y
         #    verificación final en campo (HU-5.2-01), que ajusta la segunda al porcentaje realizado (RO RHF 7.2)

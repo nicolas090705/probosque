@@ -10,6 +10,7 @@ from rest_framework.response import Response
 
 from registro.models import Solicitud
 
+from .documentos import documentos_de
 from .models import (
     Certificado, Cierre, VerificacionFinal, aplicar_ajuste_rhf, expediente_de, fecha_limite_verificacion, guia_verificacion,
     informe_estadistico,
@@ -96,6 +97,7 @@ class CierreViewSet(viewsets.ViewSet):
     """HU-5.1-01 y HU-5.3-01 · Cierre del expediente, informe estadístico y Padrón Único (Instancia Ejecutora).
       GET  /api/cierres/                          → todos los cierres
       GET  /api/cierres/expediente/?solicitud=<id> → documentos del expediente comprobatorio y si están listos
+      GET  /api/cierres/documentos/?solicitud=<id> → todos los archivos asociados (cierre/documentos.py)
       POST /api/cierres/cerrar/                    → {solicitud, resultado, observaciones}
       GET  /api/cierres/informe/                   → informe de cumplimiento por programa y ejercicio fiscal
       POST /api/cierres/padron/                    → {solicitudes: [id]} registra su envío al Padrón Único"""
@@ -109,6 +111,13 @@ class CierreViewSet(viewsets.ViewSet):
     def expediente(self, request):
         solicitud = get_object_or_404(Solicitud, pk=request.query_params.get('solicitud'))
         return Response(expediente_de(solicitud))
+
+    @extend_schema(parameters=[OpenApiParameter('solicitud', int, required=True)], responses=None)
+    @action(detail=False, methods=['get'])
+    def documentos(self, request):
+        """GET /api/cierres/documentos/?solicitud=<id> → todos los archivos de la persona, de la solicitud al cierre."""
+        solicitud = get_object_or_404(Solicitud, pk=request.query_params.get('solicitud'))
+        return Response(documentos_de(solicitud, request.build_absolute_uri))
 
     @extend_schema(request=CerrarSerializer, responses=CierreSerializer)
     @action(detail=False, methods=['post'])

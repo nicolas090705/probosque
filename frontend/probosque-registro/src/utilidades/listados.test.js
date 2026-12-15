@@ -120,3 +120,12 @@ describe("predios públicos (RO MFS 8.1.1.1 y RO RHF 8.1.2 m)", () => {
     expect(orden.map((s) => s.id)).toEqual([2, 3, 1]);
   });
 });
+
+describe("factiblesTardias", () => {
+  it("regresa las factibles que no están en la foto del listado aprobado, en el mismo orden", async () => {
+    const { factiblesTardias } = await import("./listados");
+    const preliminar = [{ id: 7 }, { id: 3 }, { id: 9 }];
+    expect(factiblesTardias(preliminar, [{ id: 3, resultado: "APROBADA" }]).map((s) => s.id)).toEqual([7, 9]);
+    expect(factiblesTardias(preliminar)).toHaveLength(3);
+  });
+});

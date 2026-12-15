@@ -273,7 +273,6 @@ export const CLAUSULAS = {
     obligaciones: [
       ["c", "levantar el polígono del predio con apoyo de un técnico externo a PROBOSQUE"],
       ["h", "cuidar el desarrollo del proyecto hasta su finalización"],
-      ["k", "dar facilidades al personal de PROBOSQUE para las visitas de verificación en campo"],
       [
         "m",
         "para Estudios Técnicos Forestales, presentar copia de la Bitácora de autorización del Programa de Manejo o del resolutivo",

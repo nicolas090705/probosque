@@ -3,7 +3,7 @@ import { useAlmacen } from "../estado/Almacen";
 import { reporteCumplimientoDe } from "../utilidades/documentos";
 import { pdfComoArchivo } from "../utilidades/pdf";
 import { fechaLarga, hoyISO } from "../utilidades/reglas";
-import { mesLargo, periodosPendientes, validarReporte } from "../utilidades/seguimiento";
+import { mesLargo, periodosDelContrato, periodosPendientes, validarReporte } from "../utilidades/seguimiento";
 import ZonaArchivo from "./ZonaArchivo";
 import "./DatosBancarios.css"; // mismo panel y formulario de dos columnas
 import "./ReportesCumplimiento.css";
@@ -50,9 +50,12 @@ export default function ReportesCumplimiento({ solicitudId }) {
   // MFS no reporta por mes: entrega su entregable (bitácora o autorización / solicitud de auditoría) y el final
   const mensual = tipos.includes("PERIODICO");
   const enviados = reportes.filter((r) => r.tipo === "PERIODICO").map((r) => r.periodo);
-  const periodos = mensual ? periodosPendientes(firmadoEl, fechaLimite, hoyISO(), enviados) : [];
+  const periodos = mensual ? periodosPendientes(firmadoEl, fechaLimite, enviados) : [];
+  const totalMensuales = mensual ? periodosDelContrato(firmadoEl, fechaLimite).length : 0;
   const tieneFinal = reportes.some((r) => r.tipo === "FINAL");
   const faltaEntregable = tipos.includes("ENTREGABLE") && !reportes.some((r) => r.tipo === "ENTREGABLE");
+  // El informe final va al último: primero todos los mensuales (o, en MFS, el entregable). Django lo vuelve a revisar
+  const puedeFinal = !tieneFinal && periodos.length === 0 && !faltaEntregable;
 
   const abrir = () => {
     const tipo = periodos.length ? "PERIODICO" : faltaEntregable ? "ENTREGABLE" : "FINAL";
@@ -138,6 +141,16 @@ export default function ReportesCumplimiento({ solicitudId }) {
         <button type="button" className="app-boton app-boton--primario" onClick={abrir}>Enviar un reporte</button>
       )}
       {!puedeEnviar && <p className="rc-vacio">Ya enviaste todos tus reportes y tu informe final.</p>}
+      {!tieneFinal && !puedeFinal && (
+        <p className="rc-vacio">
+          El informe final se envía al último:{" "}
+          {periodos.length > 0
+            ? `tu cumplimiento dura ${totalMensuales} ${totalMensuales === 1 ? "mes" : "meses"}, así que son ${totalMensuales} ` +
+              `reportes mensuales. Llevas ${totalMensuales - periodos.length}; ` +
+              `${periodos.length === 1 ? "falta el de" : "faltan los de"} ${periodos.map(mesLargo).join(", ")}.`
+            : "primero envía el entregable de tu concepto aprobado."}
+        </p>
+      )}
       {faltaEntregable && (
         <p className="rc-vacio">
           Manejo Forestal no pide reportes mensuales: envía el entregable de tu concepto (bitácora o autorización del
@@ -153,7 +166,7 @@ export default function ReportesCumplimiento({ solicitudId }) {
               <select id="rc-tipo" value={datos.tipo} onChange={(e) => setDatos({ ...datos, tipo: e.target.value })}>
                 {periodos.length > 0 && <option value="PERIODICO">Reporte mensual</option>}
                 {faltaEntregable && <option value="ENTREGABLE">{TITULO.ENTREGABLE}</option>}
-                {!tieneFinal && <option value="FINAL">{tituloDe("FINAL")}</option>}
+                {puedeFinal && <option value="FINAL">{tituloDe("FINAL")}</option>}
               </select>
             </div>
             {datos.tipo === "PERIODICO" && (

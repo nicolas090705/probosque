@@ -17,7 +17,7 @@ from aprobacion.models import CuentaBancaria, superficie_solicitada
 from registro.apoyos import MINIMO_EJECUCION_PS, PROGRAMA_MFS, PROGRAMA_PS, PROGRAMA_RHF, ajuste_ps
 from registro.models import Solicitud
 from registro.validadores import clabe_valida
-from seguimiento.models import Inspeccion, Reporte, es_pdf, formalizacion_de
+from seguimiento.models import Inspeccion, Reporte, es_pdf, formalizacion_de, periodos_del_contrato
 
 FORMATOS_SOPORTE = ('.pdf', '.jpg', '.jpeg', '.png')
 PROGRAMA_PEG = 'guardabosques'
@@ -127,6 +127,8 @@ class Ministracion(models.Model):
     def soportes_faltantes(self):
         """Soportes requeridos que todavía no se adjuntan (nombres para mostrar)."""
         tipos = set(self.soportes.values_list('tipo', flat=True))
+        if entregable_de_la_persona(self.solicitud):
+            tipos.add(SoporteMinistracion.Tipo.ENTREGABLE)  # lo envió la persona: ya está en el expediente
         return [SoporteMinistracion.Tipo(t).label for t in soportes_requeridos(self) if t not in tipos]
 
     def revisar_turno(self):
@@ -147,9 +149,8 @@ class Ministracion(models.Model):
         if impedimento:
             motivos.append(impedimento)
         clave = solicitud.convocatoria.programa.clave
-        if clave == PROGRAMA_PEG and not solicitud.reportes.filter(tipo=Reporte.Tipo.PERIODICO).exists():
-            # RO PEG 7.2.1: el apoyo se entrega "previa entrega de reportes mensuales"
-            motivos.append('La persona Guardabosque todavía no entrega reportes mensuales (RO PEG 7.2.1).')
+        if clave == PROGRAMA_PEG:
+            motivos += motivos_guardabosques(self)
         if self.es_ultima and self.numero > 1 and clave == PROGRAMA_RHF:
             motivos += motivos_segunda_rhf(self)
         elif self.es_ultima and self.numero > 1 and clave == PROGRAMA_PS:
@@ -193,6 +194,46 @@ class Ministracion(models.Model):
             errores['comprobante'] = 'El comprobante debe ser un PDF.'
         if errores:
             raise ValidationError(errores)
+
+
+def motivos_guardabosques(ministracion):
+    """RO PEG 7.2.1 y 8.1.8 l: cada ministración requiere la entrega previa de los reportes mensuales del bloque
+    correspondiente y su evaluación favorable del Área Técnica; la última requiere además el informe final evaluado."""
+    solicitud = ministracion.solicitud
+    motivos = []
+    formalizacion = formalizacion_de(solicitud)
+    total_periodos = len(periodos_del_contrato(formalizacion)) if formalizacion else ministracion.de_total
+    requeridos = min(
+        total_periodos,
+        (ministracion.numero * total_periodos + ministracion.de_total - 1) // ministracion.de_total,
+    )
+    enviados = solicitud.reportes.filter(tipo=Reporte.Tipo.PERIODICO).count()
+    if enviados == 0:
+        motivos.append('La persona Guardabosque todavía no entrega reportes mensuales (RO PEG 7.2.1).')
+    elif enviados < requeridos:
+        motivos.append(
+            f'Para la ministración {ministracion.numero} de {ministracion.de_total} se requieren '
+            f'{requeridos} reportes mensuales (lleva {enviados}, RO PEG 7.2.1).'
+        )
+
+    evaluaciones = solicitud.inspecciones.filter(resultado=Inspeccion.Resultado.CUMPLE).count()
+    if ministracion.es_ultima:
+        if not solicitud.inspecciones.filter(
+            obligacion=Inspeccion.Obligacion.FINAL,
+            resultado=Inspeccion.Resultado.CUMPLE,
+        ).exists():
+            motivos.append('La última ministración necesita la evaluación final que cumple del Área Técnica (HU-3.2-01, FO-PB-509-A).')
+        elif evaluaciones < ministracion.numero:
+            motivos.append(
+                f'Faltan evaluaciones favorables del Área Técnica para la ministración {ministracion.numero} '
+                f'(lleva {evaluaciones} de {ministracion.numero}).'
+            )
+    elif evaluaciones < ministracion.numero:
+        motivos.append(
+            f'Falta la evaluación favorable del Área Técnica para la ministración {ministracion.numero} '
+            f'(lleva {evaluaciones} de {ministracion.numero}).'
+        )
+    return motivos
 
 
 def motivos_segunda_rhf(ministracion):
@@ -309,6 +350,8 @@ class SoporteMinistracion(models.Model):
         SOLICITUD_CHEQUE = 'SOLICITUD_CHEQUE', 'Solicitud de cheque o de transferencia'
         RECIBO = 'RECIBO', 'Recibo firmado por la persona beneficiaria'
         ENTREGABLE = 'ENTREGABLE', 'Entregable de la ministración'
+        # RO MFS 10.1.1 l): los núcleos agrarios entregan además el contrato con su prestador de servicios técnicos
+        CONTRATO_SERVICIOS = 'CONTRATO_SERVICIOS', 'Contrato de prestación de servicios técnicos firmado y sellado'
         OTRO = 'OTRO', 'Otro soporte'
 
     ministracion = models.ForeignKey(Ministracion, on_delete=models.CASCADE, related_name='soportes')
@@ -329,12 +372,26 @@ class SoporteMinistracion(models.Model):
 
 
 def soportes_requeridos(ministracion):
-    """Tipos de soporte que pide cada ministración. En MFS la segunda pide además su entregable:
-    la bitácora para autorizar el Programa de Manejo (ETF) o la solicitud de auditoría (FSC), RO MFS 7.2."""
+    """Tipos de soporte que pide cada ministración. En MFS:
+      · la primera, si es núcleo agrario, el contrato de prestación de servicios técnicos firmado y sellado
+        (RO MFS 10.1.1 l: el recurso se entrega "una vez que cuente con el Contrato de Adhesión y en su caso el
+        contrato de Prestación de Servicios Técnicos ... (en caso de núcleos agrarios)");
+      · la segunda, su entregable: la bitácora para autorizar el Programa de Manejo (ETF) o la solicitud de
+        auditoría (FSC), RO MFS 7.2 y 10.1.1 m)."""
     tipos = [SoporteMinistracion.Tipo.SOLICITUD_CHEQUE, SoporteMinistracion.Tipo.RECIBO]
-    if ministracion.solicitud.convocatoria.programa.clave == PROGRAMA_MFS and ministracion.numero > 1:
-        tipos.append(SoporteMinistracion.Tipo.ENTREGABLE)
+    solicitud = ministracion.solicitud
+    if solicitud.convocatoria.programa.clave == PROGRAMA_MFS:
+        if ministracion.numero == 1 and solicitud.tipo_persona == 'Núcleo Agrario':
+            tipos.append(SoporteMinistracion.Tipo.CONTRATO_SERVICIOS)
+        if ministracion.numero > 1:
+            tipos.append(SoporteMinistracion.Tipo.ENTREGABLE)
     return tipos
+
+
+def entregable_de_la_persona(solicitud):
+    """El entregable que la persona beneficiaria ya envió desde su cuenta (HU-3.1-01), o None. Vale como soporte
+    de la segunda ministración: así no hay que volver a subir el mismo documento."""
+    return solicitud.reportes.filter(tipo=Reporte.Tipo.ENTREGABLE).first()
 
 
 def total_pagado(solicitud):

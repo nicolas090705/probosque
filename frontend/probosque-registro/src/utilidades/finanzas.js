@@ -20,6 +20,7 @@ export const TIPOS_SOPORTE = {
   SOLICITUD_CHEQUE: "Solicitud de cheque o de transferencia",
   RECIBO: "Recibo firmado por la persona beneficiaria",
   ENTREGABLE: "Entregable de la ministración",
+  CONTRATO_SERVICIOS: "Contrato de prestación de servicios técnicos firmado y sellado", // MFS, núcleos agrarios
   OTRO: "Otro soporte",
 };
 

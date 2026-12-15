@@ -6,7 +6,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 
 from aprobacion.models import CuentaBancaria
 from registro.models import Convocatoria, Programa, Solicitud
-from seguimiento.models import Inspeccion, Reporte, mes_de
+from seguimiento.models import Inspeccion, Reporte, mes_de, periodos_del_contrato
 from seguimiento.tests import BaseSeguimiento, pdf
 
 from .models import Ministracion
@@ -41,8 +41,30 @@ class BaseFinanzas(BaseSeguimiento):
         }
         return self.client.post(f'/api/ministraciones/{ministracion}/pagar/', datos, format='multipart')
 
-    def reporte_mensual(self):
-        Reporte.objects.create(solicitud=self.solicitud, periodo=mes_de(self.hoy), actividades='Recorridos', archivo=pdf())
+    def reporte_mensual(self, periodo=None):
+        Reporte.objects.create(solicitud=self.solicitud, periodo=periodo or mes_de(self.hoy), actividades='Recorridos', archivo=pdf())
+
+    def reportes_bloque_peg(self, numero, de_total):
+        periodos = periodos_del_contrato(self.solicitud.formalizacion)
+        requeridos = min(len(periodos), (numero * len(periodos) + de_total - 1) // de_total)
+        existentes = set(self.solicitud.reportes.filter(tipo=Reporte.Tipo.PERIODICO).values_list('periodo', flat=True))
+        for periodo in periodos[:requeridos]:
+            if periodo not in existentes:
+                self.reporte_mensual(periodo)
+
+    def evaluar_peg(self, final=False):
+        if final:
+            if not self.solicitud.reportes.filter(tipo=Reporte.Tipo.FINAL).exists():
+                Reporte.objects.create(solicitud=self.solicitud, tipo=Reporte.Tipo.FINAL, actividades='Cierre', archivo=pdf())
+            Inspeccion.objects.create(
+                solicitud=self.solicitud, modalidad='GABINETE', obligacion='FINAL',
+                fecha=self.hoy, resultado='CUMPLE', formato=pdf('fo_pb_509a.pdf'),
+            )
+        else:
+            Inspeccion.objects.create(
+                solicitud=self.solicitud, modalidad='GABINETE', obligacion='INTERMEDIA',
+                fecha=self.hoy, resultado='CUMPLE',
+            )
 
 
 class MinistracionesGuardabosquesTests(BaseFinanzas):
@@ -73,21 +95,26 @@ class MinistracionesGuardabosquesTests(BaseFinanzas):
         self.solicitud.formalizacion.delete()
         self.assertIn('formaliza', str(self.asignar('PEG-4').data))
 
-    def test_turnar_pide_soportes_y_reporte_mensual(self):
+    def test_turnar_pide_soportes_reportes_y_evaluacion(self):
         primera = self.asignar('PEG-2').data[0]['id']
         consulta = self.client.get(f'/api/ministraciones/?solicitud={self.solicitud.id}').data[0]
         self.assertTrue(any('Faltan soportes' in p for p in consulta['pendientes']))
         r = self.preparar(primera)
         self.assertEqual(r.status_code, 400)
         self.assertIn('reportes mensuales', str(r.data))
-        self.reporte_mensual()
+        self.reportes_bloque_peg(1, 2)
+        r = self.client.post(f'/api/ministraciones/{primera}/turnar/')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('evaluación favorable del Área Técnica', str(r.data))
+        self.evaluar_peg(final=False)
         r = self.client.post(f'/api/ministraciones/{primera}/turnar/')
         self.assertEqual(r.status_code, 200, r.data)
         self.assertEqual(r.data['estado'], 'EN_TRAMITE')
         self.assertEqual(self.subir(primera, 'OTRO').status_code, 400)  # ya turnada: no se agregan soportes
 
     def test_flujo_completo_pago_y_notificacion(self):
-        self.reporte_mensual()
+        self.reportes_bloque_peg(1, 2)
+        self.evaluar_peg(final=False)
         primera, segunda = [m['id'] for m in self.asignar('PEG-2').data]
         self.assertIn('Primero se paga la ministración 1', str(self.preparar(segunda).data))
         self.assertEqual(self.preparar(primera).status_code, 200)
@@ -109,7 +136,11 @@ class MinistracionesGuardabosquesTests(BaseFinanzas):
         self.assertIn('$12,775.00', mail.outbox[-1].body)
         self.assertIn('terminada en 7771', mail.outbox[-1].body)
         self.assertIn('PAGO_NOTIFICADO', self.eventos())
-        # La segunda ya se puede turnar
+
+        # La segunda exige completar reportes y la evaluación final favorable
+        self.assertIn('evaluación final', str(self.client.post(f'/api/ministraciones/{segunda}/turnar/').data))
+        self.reportes_bloque_peg(2, 2)
+        self.evaluar_peg(final=True)
         self.assertEqual(self.client.post(f'/api/ministraciones/{segunda}/turnar/').status_code, 200)
 
     def test_no_se_paga_sin_turnar_ni_se_notifica_sin_pagar(self):
@@ -140,7 +171,8 @@ class ReintegrosTests(BaseFinanzas):
     """HU-4.2-01 y HU-4.2-02 · Reintegros y bloqueo."""
 
     def pagar_primera(self):
-        self.reporte_mensual()
+        self.reportes_bloque_peg(1, 2)
+        self.evaluar_peg(final=False)
         primera = self.asignar('PEG-2').data[0]['id']
         self.preparar(primera)
         self.assertEqual(self.pagar(primera).status_code, 200)

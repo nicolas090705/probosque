@@ -11,8 +11,8 @@ describe("carpetas del expediente por rol (RO RHF 9.4 y 10.1)", () => {
     CARPETAS.forEach((c) => expect(c.fundamento).toBeTruthy());
   });
 
-  it("la Secretaría Técnica (Instancia Ejecutora), su Capitán y la Dirección General ven el expediente completo", () => {
-    [ROLES.COMITE, ROLES.CAPITAN, ROLES.DIRECCION].forEach((rol) => {
+  it("la Secretaría Técnica (Instancia Ejecutora), su Coordinador y la Dirección General ven el expediente completo", () => {
+    [ROLES.COMITE, ROLES.COORDINADOR, ROLES.DIRECCION].forEach((rol) => {
       expect(veExpedienteCompleto(rol)).toBe(true);
       expect(carpetasDe(rol)).toHaveLength(13);
     });

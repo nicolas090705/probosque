@@ -70,7 +70,7 @@ export default function Expediente() {
       almacen.diagnosticoDe(id),
       almacen.soportesDeFormalizacion(id), // datos bancarios (HU-2.9-01)
       almacen.leerValesPlanta(), // vales de planta (HU-3.3-01)
-      almacen.leerFirmas(), // Plantaciones: firma con botón del contrato
+      almacen.firmaContratoDe(id), // firma en línea del contrato (HU-2.8-01)
     ]).then((r) => {
       if (!vigente) return;
       const valor = (i, otro) => (r[i].status === "fulfilled" ? r[i].value : otro);
@@ -82,7 +82,7 @@ export default function Expediente() {
         diagnostico: valor(4, {})?.diagnostico ?? null,
         cuenta: valor(5, null),
         vales: valor(6, []).filter((v) => v.solicitud === id),
-        firma: valor(7, {})[id] ?? null,
+        firma: valor(7, null),
       });
       setActualizadoEn(new Date());
     });
@@ -221,17 +221,18 @@ export default function Expediente() {
         </dd>
         <dt>Contrato de adhesión enviado (Comité)</dt>
         <dd>{envio ? `${fechaLarga(envio.fecha)} · ${envio.nota}` : "Sin enviar"}</dd>
-        {e.firma && (
+        {e.firma?.firmadoEl && (
           <>
-            <dt>Firma con botón de la persona beneficiaria (Plantaciones)</dt>
+            <dt>Firma en línea de la persona beneficiaria</dt>
             <dd>
-              Firmado el {fechaHora(e.firma.firmadoEn)} por {e.firma.firmante} ·{" "}
-              📄 <Archivo url={e.firma.contratoUrl}>contrato que firmó (PDF)</Archivo>
+              Firmado el {fechaHora(e.firma.firmadoEl)} ·{" "}
+              📄 <Archivo url={e.firma.contratoFirmadoUrl || e.firma.contratoUrl}>contrato firmado (PDF)</Archivo>
               <small className="exp-huella">Huella SHA-256: {e.firma.huella}</small>
+              {e.firma.firmadoSegundaEl && <small>Segunda persona beneficiaria: {fechaHora(e.firma.firmadoSegundaEl)}</small>}
             </dd>
           </>
         )}
-        <dt>{e.firma ? "Formalización" : "Firma y formalización (en papel, RO 10.1 k)"}</dt>
+        <dt>{e.firma?.firmadoEl ? "Formalización" : "Firma y formalización (en papel, RO 10.1 k)"}</dt>
         <dd>
           {e.formalizacion ? (
             <>Firmado el {fechaLarga(e.formalizacion.firmadoEl)}; obligaciones hasta el {fechaLarga(e.formalizacion.fechaLimite)} ·{" "}

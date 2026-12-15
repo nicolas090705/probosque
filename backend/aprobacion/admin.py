@@ -58,5 +58,5 @@ class PriorizacionAdmin(admin.ModelAdmin):
 
 @admin.register(FirmaContrato)
 class FirmaContratoAdmin(admin.ModelAdmin):
-    list_display = ('solicitud', 'firmante', 'firmado_en', 'huella')
-    readonly_fields = ('firmado_en', 'huella')
+    list_display = ('solicitud', 'numero', 'enviado_el', 'firmado_el', 'firmado_segunda_el')
+    readonly_fields = ('firmado_el', 'huella', 'firmado_segunda_el', 'huella_segunda')

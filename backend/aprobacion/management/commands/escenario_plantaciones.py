@@ -175,9 +175,9 @@ class Command(EscenarioRestauracion):
         self.paso('Comité envía el contrato de adhesión', api.post(f'/api/expedientes/{sid}/enviar-contrato/', {
             'contrato': pdf('contrato.pdf'), 'numero': f'CA-{folio_proyecto}', 'folio_proyecto': folio_proyecto,
         }, format='multipart'))
-        firma = self.paso('Beneficiario firma con el botón', beneficiario.post('/api/firmas-contrato/mia/', {
-            'acepto': 'true', 'contrato': pdf('contrato.pdf')}, format='multipart'))
-        self.stdout.write(f"    huella SHA-256 {firma['firma']['huella'][:16]}…")
+        firma = self.paso('Beneficiario firma en línea su contrato', beneficiario.post('/api/firma-contrato/firmar/', {
+            'acepto': True, 'como': 'TITULAR'}, format='json'))
+        self.stdout.write(f"    huella SHA-256 {firma['huella'][:16]}…")
         self.paso('Beneficiario captura su CLABE', beneficiario.post('/api/cuentas-bancarias/mia/', {
             'clabe': CLABE, 'titular': base['nombres'], 'banco': 'Banamex', 'estado_cuenta': pdf('estado_cuenta.pdf'),
         }, format='multipart'))
@@ -187,7 +187,8 @@ class Command(EscenarioRestauracion):
 
         def formalizar(fecha):
             return api.post('/api/formalizaciones/registrar/', {
-                'solicitud': sid, 'fecha_limite_obligaciones': fecha.isoformat()}, format='multipart')
+                'solicitud': sid, 'firmado_el': hoy.isoformat(),
+                'fecha_limite_obligaciones': fecha.isoformat()}, format='multipart')
         self.regla('la fecha límite no pasa del último día hábil de septiembre', formalizar(tope + timedelta(days=15)))
         self.paso(f'Comité formaliza el contrato (obligaciones hasta el {tope:%d/%m/%Y})', formalizar(tope))
 

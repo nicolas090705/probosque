@@ -397,3 +397,32 @@ def ajuste_ps(total, porcentaje):
     if porcentaje < MINIMO_EJECUCION_PS:
         return None
     return (Decimal(str(total)) * porcentaje / 100).quantize(Decimal('0.01'))
+
+
+# =====================================================================================
+# Programa Estatal de Guardabosques (RO PEG 2026, numeral 7.2.1)
+# =====================================================================================
+# El monto es fijo por ejercicio fiscal ($25,550.00 por Guardabosque) y no depende de las
+# hectáreas a vigilar; se divide hasta en cuatro ministraciones ($6,387.50 cada una).
+
+PROGRAMA_PEG = 'guardabosques'
+
+MONTO_FIJO_PEG = Decimal('25550.00')
+MINISTRACIONES_PEG = 4
+
+
+def calcular_apoyo_peg(datos=None):
+    """Regresa el monto fijo anual del PEG con el mismo formato que calcular_apoyo_mfs y calcular_apoyo_rhf."""
+    por_ministracion = (MONTO_FIJO_PEG / MINISTRACIONES_PEG).quantize(Decimal('0.01'))
+    return {
+        'conceptos': [{
+            'numero': '7.2.1',
+            'modalidad': 'Apoyo monetario individual · Programa Estatal de Guardabosques',
+            'monto': float(MONTO_FIJO_PEG),
+        }],
+        'total': float(MONTO_FIJO_PEG),
+        'primera': float(por_ministracion),
+        'segunda': float(por_ministracion),
+        'ministraciones': MINISTRACIONES_PEG,
+        'por_ministracion': float(por_ministracion),
+    }

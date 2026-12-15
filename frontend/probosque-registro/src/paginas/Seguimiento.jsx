@@ -290,7 +290,8 @@ function Bitacora({ fila, onCerrar, onRegistrada }) {
               <label htmlFor="se-modalidad">Tipo de evaluación</label>
               <select {...campo("modalidad")}>
                 <option value="">Elige...</option>
-                <option value="CAMPO">De campo (visita al predio)</option>
+                {/* Manejo Forestal Sustentable no tiene visitas de campo (decisión del equipo) */}
+                {fila.programa !== "manejo-forestal" && <option value="CAMPO">De campo (visita al predio)</option>}
                 {!esVerificacionPs && <option value="GABINETE">De gabinete (revisión de reportes)</option>}
               </select>
               {mensaje("modalidad")}

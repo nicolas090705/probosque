@@ -7,9 +7,9 @@ import { ROLES } from "../datos/usuarios";
 
 const R = ROLES;
 // Supervisión: la Secretaría Técnica del Comité (Instancia Ejecutora que consolida el expediente comprobatorio,
-// HU-5.1-01 y RO 9.4), su Capitán (la Presidencia del Comité, RO 9.4.1, que aprueba el listado definitivo)
+// HU-5.1-01 y RO 9.4), su Coordinador (la Presidencia del Comité, RO 9.4.1, que aprueba el listado definitivo)
 // y la Dirección General (Instancia Responsable, RO 9.1).
-const SUPERVISION = [R.COMITE, R.CAPITAN, R.DIRECCION];
+const SUPERVISION = [R.COMITE, R.COORDINADOR, R.DIRECCION];
 
 export const CARPETAS = [
   {

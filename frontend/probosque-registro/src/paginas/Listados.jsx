@@ -7,6 +7,7 @@ import {
   asignarPresupuesto,
   ETIQUETA_RESULTADO,
   folioProyecto,
+  factiblesTardias,
   ordenPrioridad,
   puntajeDe,
   RESULTADO,
@@ -44,10 +45,10 @@ const nombreDe = (s) =>
 // 2) Suficiencia presupuestal: se captura el techo y cada solicitud aprobada le resta su monto;
 //    la que ya no alcanza queda en lista de espera.
 // 3) Listado definitivo: al aprobarlo, cada solicitud aprobada recibe su folio de proyecto.
-//    Solo el Capitán del Comité lo aprueba o lo reabre; el resto del Comité prepara el borrador.
+//    Solo el Coordinador del Comité lo aprueba o lo reabre; el resto del Comité prepara el borrador.
 export default function Listados() {
   const { usuario } = useSesion();
-  const esCapitan = usuario?.rol === ROLES.CAPITAN;
+  const esCoordinador = usuario?.rol === ROLES.COORDINADOR;
   const { solicitudes, convocatorias, cargando, leerListado, guardarListado, aprobarListado, reabrirListado } =
     useAlmacen();
   const [aviso, setAviso] = useState(null); // { texto, error }
@@ -131,6 +132,8 @@ export default function Listados() {
   const comprometido = aprobado ? listado.comprometido : calculo.comprometido;
   const disponible = aprobado ? listado.disponible : calculo.disponible;
   const cuenta = (resultado) => filas.filter((f) => f.resultado === resultado).length;
+  // Aprobado el listado, las que se vuelvan factibles después no están en la foto: se muestran aparte
+  const tardias = aprobado ? factiblesTardias(preliminar, listado.filas) : [];
   const faltanMontos = cuenta(RESULTADO.SIN_MONTO) > 0;
   const sinTecho = listado.techo === "" || Number(listado.techo) < 0;
   const regla = delPrograma[0]?.prioridad.regla ?? "FECHA";
@@ -260,8 +263,9 @@ export default function Listados() {
           {aprobado && (
             <p className="app-aviso" role="status">
               Listado definitivo aprobado el {fechaLarga(listado.aprobadoEl)}. Las solicitudes aprobadas ya tienen
-              folio de proyecto y son personas beneficiarias.{" "}
-              {esCapitan && (
+              folio de proyecto y son personas beneficiarias.
+              {tardias.length > 0 && ` Hay ${tardias.length} factible(s) que llegaron después: están abajo, en lista de espera.`}{" "}
+              {esCoordinador && (
                 <button type="button" className="app-enlace" disabled={guardando} onClick={reabrir}>Reabrir listado</button>
               )}
             </p>
@@ -359,7 +363,9 @@ export default function Listados() {
                         {aprobado || f.montoCalculado ? (
                           <>
                             {Number(f.monto) > 0 ? pesos(Number(f.monto)) : "Solo planta"}
-                            {f.montoCalculado && <small className="li-concuerda">Concuerda con las RO y el dictamen</small>}
+                            {f.montoCalculado && convocatoria?.programa !== "guardabosques" && (
+                              <small className="li-concuerda">Concuerda con las RO y el dictamen</small>
+                            )}
                           </>
                         ) : (
                           <input
@@ -395,11 +401,11 @@ export default function Listados() {
                     ? "Evalúa los criterios de priorización de todas las solicitudes para poder aprobar."
                     : faltanMontos
                     ? "Captura el monto del apoyo de todas las solicitudes para poder aprobar."
-                    : esCapitan
+                    : esCoordinador
                       ? "Revisa la asignación. Al aprobar se generan los folios de proyecto."
-                      : "El borrador está listo. El Capitán del Comité es quien aprueba el listado definitivo."}
+                      : "El borrador está listo. El Coordinador del Comité es quien aprueba el listado definitivo."}
               </p>
-              {esCapitan && (
+              {esCoordinador && (
                 <button
                   type="button"
                   className="app-boton app-boton--primario"
@@ -410,6 +416,30 @@ export default function Listados() {
                 </button>
               )}
             </div>
+          )}
+
+          {tardias.length > 0 && (
+            <section className="li-tardias" aria-labelledby="li-tardias-titulo">
+              <h2 className="app-subtitulo" id="li-tardias-titulo">
+                Factibles después de aprobar el listado (lista de espera)
+              </h2>
+              <p className="li-nota">
+                {tardias.length === 1 ? "Esta solicitud obtuvo" : "Estas solicitudes obtuvieron"} sus dictámenes
+                favorables después del {fechaLarga(listado.aprobadoEl)}, por eso no están en el listado definitivo.
+                Para incluirlas, reabre el listado y vuelve a aprobarlo, o úsalas para sustituir a una persona dada de
+                baja en "Sanciones y sustituciones" (RO 10.2 b).
+              </p>
+              <ul className="li-rechazadas">
+                {tardias.map((t) => (
+                  <li key={t.id}>
+                    <span className="li-folio">{t.folio}</span> {t.nombre}
+                    {regla !== "FECHA" && t.prioridad !== null && <> · {t.prioridad} puntos</>}
+                    {t.monto !== "" && <> · {pesos(t.monto)}</>}
+                    <span className="app-etiqueta app-etiqueta--proxima">Lista de espera</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
 
           <h2 className="app-subtitulo">Rechazadas (no factibles)</h2>
@@ -435,7 +465,8 @@ export default function Listados() {
           <p className="li-nota">
             Los predios de dependencias públicas van al final: si no alcanza el presupuesto quedan en lista de espera
             (RO 8.1.2 m de Restauración y 8.1.1.1 de Manejo Forestal). El monto lo fijan las Reglas de Operación cuando
-            el programa tiene cálculo (Plantaciones, Manejo Forestal y Restauración): el Comité no puede aprobar otro.
+            el programa tiene monto fijo o cálculo (Plantaciones, Manejo Forestal, Restauración y Guardabosques): el
+            Comité no puede aprobar otro.
           </p>
         </>
       )}

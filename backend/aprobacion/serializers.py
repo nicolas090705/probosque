@@ -7,8 +7,8 @@ from registro.apoyos import CONCEPTOS_PS
 from registro.serializers import ReglasDelModeloMixin
 
 from .models import (
-    Concepto, Contrato, CuentaBancaria, DiagnosticoTecnico, Dictamen, EvidenciaDiagnostico, FirmaContrato, Formalizacion, Listado,
-    SuperficieConcepto, Sustitucion, ZonaClimatica, nombre_concepto,
+    Concepto, Contrato, CuentaBancaria, DiagnosticoTecnico, Dictamen, EvidenciaDiagnostico, FirmaContrato, Formalizacion,
+    Listado, SuperficieConcepto, Sustitucion, ZonaClimatica, nombre_concepto,
 )
 
 
@@ -95,33 +95,11 @@ class FormalizacionSerializer(serializers.ModelSerializer):
                   'causa_firma_tardia']
 
 
-class FirmaContratoSerializer(serializers.ModelSerializer):
-    """Plantaciones: firma electrónica del contrato (contrato_pdf es la URL del PDF que se firmó)."""
-    class Meta:
-        model = FirmaContrato
-        fields = ['solicitud', 'firmado_en', 'firmante', 'huella', 'contrato_pdf']
-
-
-class FirmarContratoSerializer(serializers.Serializer):
-    """Cuerpo de POST /api/firmas-contrato/mia/: la casilla "Acepto" y el contrato que se está firmando."""
-    acepto = serializers.BooleanField()
-    contrato = serializers.FileField(help_text='Contrato de adhesión en PDF generado con la plantilla del sistema.')
-
-    def validate_acepto(self, valor):
-        if not valor:
-            raise serializers.ValidationError('Marca la casilla para aceptar los términos del contrato.')
-        return valor
-
-
 class RegistrarFormalizacionSerializer(serializers.Serializer):
     """Cuerpo de POST /api/formalizaciones/registrar/ (multipart). Al corregir una formalización ya
     registrada, el PDF es opcional: si no se manda, se conserva el anterior."""
     solicitud = serializers.IntegerField()
-    firmado_el = serializers.DateField(
-        required=False,
-        help_text='Fecha en que se firmó el contrato en papel (RO RHF 10.1 k). En Plantaciones, si la persona firmó '
-                  'con el botón, se toma de su firma.',
-    )
+    firmado_el = serializers.DateField(help_text='Fecha en que se firmó el contrato en papel (RO RHF 10.1 k).')
     fecha_limite_obligaciones = serializers.DateField(help_text='Fecha límite para cumplir las obligaciones.')
     contrato_firmado = serializers.FileField(required=False, help_text='Contrato firmado escaneado (PDF).')
     causa_firma_tardia = serializers.CharField(required=False, allow_blank=True,
@@ -148,6 +126,9 @@ class EnvioContratoSerializer(serializers.Serializer):
     contrato = serializers.FileField(help_text='Contrato de adhesión en PDF, generado con la plantilla del sistema.')
     numero = serializers.CharField(max_length=40, help_text='Número de contrato, por ejemplo CA-MFS-2026-P001.')
     folio_proyecto = serializers.CharField(max_length=40, help_text='Folio de proyecto que asignó el Comité.')
+    # binary=True: en multipart llega como texto JSON y DRF lo convierte en dict
+    modelo = serializers.JSONField(required=False, binary=True,
+                                   help_text='Modelo del documento con el que se generó el PDF (para volver a generarlo firmado).')
 
     def validate_contrato(self, archivo):
         if not archivo.name.lower().endswith('.pdf'):
@@ -293,3 +274,39 @@ class SustitucionSerializer(serializers.ModelSerializer):
         model = Sustitucion
         fields = ['id', 'tipo', 'sale', 'folio_sale', 'entra', 'folio_entra', 'nueva_titular', 'monto', 'acuerdo', 'fecha']
         read_only_fields = ['fecha']
+
+
+class FirmaContratoSerializer(serializers.ModelSerializer):
+    """HU-2.8-01 · Contrato de adhesión que firma la persona beneficiaria. contrato = URL del PDF enviado."""
+    folio_proyecto = serializers.CharField(source='solicitud.folio_proyecto', read_only=True)
+    fecha_limite_firma = serializers.DateField(source='solicitud.fecha_limite_firma', read_only=True)
+    segunda_persona = serializers.CharField(source='solicitud.segunda_persona', read_only=True)  # '' si no hay
+
+    class Meta:
+        model = FirmaContrato
+        fields = ['numero', 'folio_proyecto', 'contrato', 'enviado_el', 'firmado_comite_el', 'firmado_el', 'huella',
+                  'segunda_persona', 'firmado_segunda_el', 'huella_segunda', 'fecha_limite_firma',
+                  'modelo', 'contrato_firmado']
+
+
+class ContratoFirmadoSerializer(serializers.Serializer):
+    """Cuerpo de POST /api/firma-contrato/pdf/ (multipart): el contrato con las firmas electrónicas."""
+    archivo = serializers.FileField()
+
+    def validate_archivo(self, archivo):
+        if not archivo.name.lower().endswith('.pdf'):
+            raise serializers.ValidationError('El contrato firmado debe ser un PDF.')
+        if archivo.size > 5 * 1024 * 1024:
+            raise serializers.ValidationError('El PDF no puede pesar más de 5 MB.')
+        return archivo
+
+
+class FirmarContratoSerializer(serializers.Serializer):
+    acepto = serializers.BooleanField(help_text='La persona marcó "Leí el contrato y acepto sus términos".')
+    como = serializers.ChoiceField(choices=['TITULAR', 'SEGUNDA'], default='TITULAR',
+                                   help_text='TITULAR: la persona beneficiaria · SEGUNDA: la segunda persona beneficiaria.')
+
+    def validate_acepto(self, valor):
+        if not valor:
+            raise serializers.ValidationError('Marca que leíste el contrato y aceptas sus términos.')
+        return valor

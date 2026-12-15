@@ -3,7 +3,7 @@ import { formularioDePrograma } from "../datos/camposFormulario";
 import { delegacionDeMunicipio, MUNICIPIOS, MUNICIPIOS_POR_DELEGACION } from "../datos/municipios";
 import { DELEGACIONES } from "../datos/catalogos";
 import { CUENTAS_DEMO, ROLES, seccionesDe } from "../datos/usuarios";
-import { acuseDe, dictamenDe, segundaPersonaDe } from "./documentos";
+import { acuseDe, contratoDe, contratoFirmadoDe, dictamenDe, registroDatosDe, segundaPersonaDe } from "./documentos";
 
 const respuestas = {
   nombres: "María",
@@ -101,8 +101,8 @@ describe("pantallas por rol", () => {
     expect(rutas({ rol: ROLES.DELEGACION })).toEqual(["/", "/recepcion", "/diagnostico", "/pagos-disponibles", "/verificacion-final", "/expedientes"]);
     expect(rutas({ rol: ROLES.JURIDICO })).toEqual(["/", "/dictamenes", "/resultados", "/contratos", "/reintegros", "/expedientes"]);
     expect(rutas({ rol: ROLES.COMITE })).toEqual(["/", "/listados", "/resultados", "/adhesion", "/formalizacion", "/beneficiarios", "/ministraciones", "/sanciones", "/cierre", "/padron", "/certificados", "/expedientes"]);
-    // El Capitán ve lo mismo que el Comité; además aprueba el listado definitivo (en Listados.jsx)
-    expect(rutas({ rol: ROLES.CAPITAN })).toEqual(rutas({ rol: ROLES.COMITE }));
+    // El Coordinador ve lo mismo que el Comité; además aprueba el listado definitivo (en Listados.jsx)
+    expect(rutas({ rol: ROLES.COORDINADOR })).toEqual(rutas({ rol: ROLES.COMITE }));
     expect(rutas({ rol: ROLES.DIRECCION })).toEqual(["/", "/publicar", "/beneficiarios", "/expedientes"]);
     expect(rutas({ rol: ROLES.TECNICO })).toEqual(["/", "/dictamen-tecnico", "/seguimiento", "/expedientes"]);
     expect(rutas({ rol: ROLES.VIVERO })).toEqual(["/", "/planta", "/expedientes"]);
@@ -113,5 +113,74 @@ describe("pantallas por rol", () => {
   it("hay una cuenta de ventanilla por cada delegación", () => {
     const delegaciones = CUENTAS_DEMO.filter((c) => c.rol === ROLES.DELEGACION).map((c) => c.delegacion);
     expect(delegaciones.sort()).toEqual([...DELEGACIONES].sort());
+  });
+});
+
+describe("contrato de adhesión firmado por el Comité", () => {
+  // Manejo Forestal: el Comité lo firma al generarlo. Restauración firma en papel con sus propios firmantes.
+  const mfs = { id: 8, programa: "manejo-forestal" };
+  const resultado = { folioProyecto: "MFS-2026-P001", monto: 10000, ejercicio: "2026" };
+  const contrato = { numero: "CA-MFS-2026-P001", superficie: 5, fundamento: "RO", generadoEl: "2026-12-09" };
+
+  it("lleva el sello de firma del Comité cuando se genera firmado", () => {
+    const firmado = contratoDe({ solicitud, convocatoria: mfs, resultado, contrato, conValidacion: false, firmaComite: "2026-12-09T16:30:00Z" });
+    const comite = firmado.firmas.at(-1);
+    expect(comite.texto).toBe("PROBOSQUE · Comité de Admisión y Seguimiento");
+    expect(comite.sello).toMatch(/^Firmado electrónicamente\n9 de diciembre de 2026/);
+    expect(firmado.firmas[0]).toBe("Persona beneficiaria"); // la persona firma después, en su cuenta
+    expect(firmado.pie).toMatch(/firmado electrónicamente por el Comité/);
+  });
+
+  it("sin firmaComite el renglón queda vacío", () => {
+    const borrador = contratoDe({ solicitud, convocatoria: mfs, resultado, contrato });
+    expect(borrador.firmas.at(-1)).toBe("PROBOSQUE · Comité de Admisión y Seguimiento");
+  });
+
+  it("Restauración conserva su firmante aunque llegue firmaComite", () => {
+    const rhf = contratoDe({ solicitud, convocatoria, resultado, contrato, conValidacion: false, firmaComite: "2026-12-09T16:30:00Z" });
+    expect(rhf.firmas.at(-1)).toBe("PROBOSQUE · Dirección de Restauración y Fomento Forestal");
+    expect(rhf.pie).not.toMatch(/firmado electrónicamente/);
+  });
+});
+
+describe("registro de datos de la solicitud (HU-1.2-01)", () => {
+  const registro = registroDatosDe({ solicitud, convocatoria, campos, firmadoEl: "2026-11-02T10:30:00-06:00" });
+
+  it("lleva el folio y los datos capturados por sección", () => {
+    expect(registro.archivo).toBe("Registro de datos_RHF-2026-0002.pdf");
+    const texto = JSON.stringify(registro.secciones);
+    expect(texto).toContain("Las Trancas");
+    expect(texto).toContain("Amecameca");
+    expect(texto).toContain("curp.pdf"); // y la documentación presentada
+  });
+
+  it("va firmado electrónicamente por la Ventanilla de la delegación", () => {
+    const ventanilla = registro.firmas.find((f) => typeof f === "object");
+    expect(ventanilla.texto).toBe("Ventanilla · Delegación Regional Forestal Amecameca");
+    expect(ventanilla.sello).toContain("Firmado electrónicamente");
+  });
+});
+
+describe("contrato firmado en línea (HU-2.8-01)", () => {
+  const modelo = {
+    archivo: "Contrato_CA-1.pdf",
+    firmas: ["Persona beneficiaria", "Segunda persona beneficiaria · Juan Pérez", { texto: "Comité", sello: "Firmado" }],
+  };
+  const titular = { firmadoEl: "2026-12-11T10:00:00-06:00", huella: "abcdef0123456789ffff" };
+
+  it("pone el sello de la persona beneficiaria y deja pendiente a la segunda", () => {
+    const doc = contratoFirmadoDe(modelo, titular);
+    expect(doc.archivo).toBe("Contrato_CA-1_firmado.pdf");
+    expect(doc.firmas[0].sello).toContain("Firmado electrónicamente");
+    expect(doc.firmas[0].sello).toContain("abcdef0123456789");
+    expect(doc.firmas[1]).toBe("Segunda persona beneficiaria · Juan Pérez");
+    expect(doc.pie).toContain("Pendiente: Segunda persona beneficiaria.");
+  });
+
+  it("con las dos firmas queda firmado por todas las partes", () => {
+    const doc = contratoFirmadoDe(modelo, { ...titular, firmadoSegundaEl: "2026-12-11T11:00:00-06:00", huellaSegunda: "99" });
+    expect(doc.firmas[1].texto).toBe("Segunda persona beneficiaria · Juan Pérez");
+    expect(doc.firmas[1].sello).toContain("Firmado electrónicamente");
+    expect(doc.pie).toContain("todas las partes");
   });
 });

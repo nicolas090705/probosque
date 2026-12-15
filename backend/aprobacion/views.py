@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from decimal import Decimal
 
 from django.contrib.gis.gdal.error import GDALException
@@ -21,17 +22,16 @@ from registro.views import aplicar_regla
 
 from . import criterios_mfs, criterios_ps, criterios_rhf, priorizacion
 from .models import (
-    Contrato, CuentaBancaria, DiagnosticoTecnico, Dictamen, FirmaContrato, Formalizacion, Listado, Priorizacion, Sustitucion,
-    dictamenes_requeridos, criterios_de, es_ps, hectareas_pedidas, nombre_concepto, estado_contrato, firmar_contrato,
-    en_area_elegible, zonas_de, es_rhf, hectareas, motivo_ptrfi, motivo_sin_diagnostico,
-    registrar_diagnostico, sobreposiciones_de,
+    Contrato, CuentaBancaria, DiagnosticoTecnico, Dictamen, FirmaContrato, Formalizacion, Listado, Priorizacion,
+    Sustitucion, criterios_de, dictamenes_requeridos, en_area_elegible, es_ps, es_rhf, fecha_envio_contrato, hectareas,
+    hectareas_pedidas, motivo_ptrfi, motivo_sin_diagnostico, nombre_concepto, registrar_diagnostico,
+    sobreposiciones_de, zonas_de,
 )
 from .notificaciones import avisar_alta_beneficiario, avisar_faltantes, avisar_no_factible, enviar_contrato
 from .serializers import (
     AprobarListadoSerializer, BorradorListadoSerializer, ContratoSerializer, CuentaBancariaSerializer,
-    DiagnosticoTecnicoSerializer, RegistrarDiagnosticoSerializer,
-    DatosBancariosSerializer, DictamenSerializer, FirmaContratoSerializer, FirmarContratoSerializer,
-    FormalizacionSerializer, RegistrarFormalizacionSerializer,
+    ContratoFirmadoSerializer, DiagnosticoTecnicoSerializer, FirmaContratoSerializer, FirmarContratoSerializer, RegistrarDiagnosticoSerializer,
+    DatosBancariosSerializer, DictamenSerializer, FormalizacionSerializer, RegistrarFormalizacionSerializer,
     EnvioContratoSerializer, EvaluarPrioridadSerializer, FaltantesSerializer, GenerarContratoSerializer, ImportarListadoSerializer,
     ListadoSerializer, ReabrirListadoSerializer, SustitucionSerializer, ValidarContratoSerializer,
 )
@@ -107,8 +107,19 @@ class ExpedienteViewSet(viewsets.GenericViewSet):
                 {'non_field_errors': ['No se pudo enviar el correo. Revisa la configuración del correo e inténtalo de nuevo.']},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
+        # Copia del PDF enviado: la persona lo lee y lo firma desde su cuenta. Si ya lo firmó, no se reemplaza.
+        firma = FirmaContrato.objects.filter(solicitud=solicitud).first() or FirmaContrato(solicitud=solicitud)
+        if firma.firmado_el is None:
+            archivo = datos.validated_data['contrato']
+            archivo.seek(0)  # el correo ya lo leyó hasta el final
+            # El PDF ya trae el sello de firma electrónica del Comité (Contratos de adhesión → "Generar contrato firmado")
+            firma.numero, firma.enviado_el = numero, timezone.now()
+            firma.firmado_comite_el = firma.enviado_el
+            firma.modelo = datos.validated_data.get('modelo')
+            firma.contrato.save(f'{numero}.pdf', archivo, save=False)
+            firma.save()
         solicitud.anotar(
-            f'Contrato de adhesión {numero} enviado a {solicitud.correo}. '
+            f'Contrato de adhesión {numero} firmado por el Comité y enviado a {solicitud.correo}. '
             f'La persona ya forma parte del programa (folio de proyecto {datos.validated_data["folio_proyecto"]}).',
             evento='CONTRATO_ENVIADO',
         )
@@ -668,39 +679,6 @@ class CuentaBancariaViewSet(viewsets.ViewSet):
         return Response(CuentaBancariaSerializer(cuenta, context={'request': request}).data)
 
 
-class FirmaContratoViewSet(viewsets.ViewSet):
-    """Plantaciones · HU-2.8-01 · La persona beneficiaria firma su contrato con un botón (firma electrónica simple).
-    Solo aplica a Plantaciones Sustentables; los demás programas firman en papel en su Delegación.
-      GET  /api/firmas-contrato/mia/ → {estado, firma} de SU contrato (con token)
-      POST /api/firmas-contrato/mia/ → multipart {acepto: true, contrato: PDF}: firma y guarda el PDF
-      GET  /api/firmas-contrato/      → todas las firmas (para el expediente y la formalización)"""
-
-    def get_permissions(self):
-        return [IsAuthenticated()] if self.action == 'mia' else []
-
-    @extend_schema(responses=FirmaContratoSerializer(many=True))
-    def list(self, request):
-        firmas = FirmaContrato.objects.all()
-        return Response(FirmaContratoSerializer(firmas, many=True, context={'request': request}).data)
-
-    @extend_schema(methods=['POST'], request={'multipart/form-data': FirmarContratoSerializer})
-    @action(detail=False, methods=['get', 'post'])
-    def mia(self, request):
-        solicitud = CuentaBancariaViewSet._solicitud_de(request.user)
-        if request.method == 'POST':
-            datos = FirmarContratoSerializer(data=request.data)
-            datos.is_valid(raise_exception=True)
-            try:
-                firmar_contrato(solicitud, request.user, datos.validated_data['contrato'])
-            except DjangoValidationError as error:
-                raise ValidationError(getattr(error, 'message_dict', {'non_field_errors': error.messages}))
-        firma = FirmaContrato.objects.filter(solicitud=solicitud).first()
-        return Response({
-            'estado': estado_contrato(solicitud),
-            'firma': FirmaContratoSerializer(firma, context={'request': request}).data if firma else None,
-        })
-
-
 class FormalizacionViewSet(viewsets.ViewSet):
     """HU-2.8-01 · La Instancia Ejecutora registra la formalización del contrato de adhesión.
       GET  /api/formalizaciones/                          → todas las formalizaciones registradas
@@ -719,9 +697,14 @@ class FormalizacionViewSet(viewsets.ViewSet):
     )
     @action(detail=False, methods=['get'])
     def soportes(self, request):
-        cuenta = CuentaBancaria.objects.filter(solicitud_id=request.query_params.get('solicitud')).first()
+        id_solicitud = request.query_params.get('solicitud')
+        cuenta = CuentaBancaria.objects.filter(solicitud_id=id_solicitud).first()
         datos = CuentaBancariaSerializer(cuenta, context={'request': request}).data if cuenta else None
-        return Response({'cuenta_bancaria': datos})
+        firma = FirmaContrato.objects.filter(solicitud_id=id_solicitud).first()
+        return Response({
+            'cuenta_bancaria': datos,
+            'firma_contrato': FirmaContratoSerializer(firma, context={'request': request}).data if firma else None,
+        })
 
     @extend_schema(request=RegistrarFormalizacionSerializer, responses=FormalizacionSerializer)
     @action(detail=False, methods=['post'])
@@ -738,19 +721,17 @@ class FormalizacionViewSet(viewsets.ViewSet):
         formalizacion = formalizacion or Formalizacion(solicitud=solicitud)
         # RO RHF 10.1 k: el contrato se firma y sella en papel a través de la Delegación Regional;
         # aquí se registra la fecha de esa firma y se adjunta el contrato firmado escaneado (HU-2.8-01)
-        firma = FirmaContrato.objects.filter(solicitud=solicitud).first()
-        if firma is not None:
-            # Plantaciones, firmado con el botón: la fecha y el PDF salen de la firma electrónica, no se capturan
-            formalizacion.firmado_el = timezone.localtime(firma.firmado_en).date()
-            formalizacion.contrato_firmado = firma.contrato_pdf.name
-        else:
-            if not d.get('firmado_el'):
-                raise ValidationError({'firmado_el': ['Indica la fecha en que se firmó el contrato.']})
-            formalizacion.firmado_el = d['firmado_el']
-            if d.get('contrato_firmado'):
-                formalizacion.contrato_firmado = d['contrato_firmado']
+        formalizacion.firmado_el = d['firmado_el']
         formalizacion.fecha_limite_obligaciones = d['fecha_limite_obligaciones']
         formalizacion.causa_firma_tardia = d.get('causa_firma_tardia', '').strip()
+        if d.get('contrato_firmado'):
+            formalizacion.contrato_firmado = d['contrato_firmado']
+        elif not formalizacion.contrato_firmado:
+            # La persona lo firmó en su cuenta: el contrato firmado es el PDF que se le envió
+            # (el que lleva su sello electrónico si existe; si no, el PDF que se le envió)
+            firma = FirmaContrato.objects.filter(solicitud=solicitud, firmado_el__isnull=False).exclude(contrato='').first()
+            if firma:
+                formalizacion.contrato_firmado = (firma.contrato_firmado or firma.contrato).name
         formalizacion.registrada_el = timezone.localdate()
         try:
             formalizacion.full_clean()  # campos obligatorios + Formalizacion.clean()
@@ -882,3 +863,75 @@ class SustitucionViewSet(viewsets.GenericViewSet, mixins.ListModelMixin):
         if entra is not None:
             avisar_alta_beneficiario(entra)  # como al aprobar el listado: su folio para crear la cuenta
         return Response(self.get_serializer(sustitucion).data, status=status.HTTP_201_CREATED)
+
+
+class FirmaContratoViewSet(viewsets.ViewSet):
+    """HU-2.8-01 · La persona beneficiaria consulta y firma su contrato de adhesión (pide su token).
+      GET  /api/firma-contrato/mio/    → el contrato enviado y si ya lo firmó (204 si todavía no se le envía)
+      POST /api/firma-contrato/firmar/ → {acepto: true, como: TITULAR | SEGUNDA}: lo firma con la fecha y hora de hoy
+      POST /api/firma-contrato/pdf/    → multipart {archivo}: el PDF con los sellos de quienes ya firmaron"""
+
+    permission_classes = [IsAuthenticated]
+
+    def _firma_de(self, request):
+        solicitud = CuentaBancariaViewSet._solicitud_de(request.user)
+        firma = FirmaContrato.objects.filter(solicitud=solicitud).first()
+        if firma is None and fecha_envio_contrato(solicitud):
+            # Contrato enviado antes de que existiera la firma en línea: se firma sin la copia del PDF
+            # La nota del envío dice "Contrato de adhesión CA-MFS-2026-P001 enviado a ..."
+            nota = next(h['nota'] for h in solicitud.historial if h.get('evento') == 'CONTRATO_ENVIADO')
+            encontrado = re.search(r'Contrato de adhesión (\S+) (?:firmado por el Comité y )?enviado', nota)
+            numero = encontrado.group(1) if encontrado else ''
+            firma = FirmaContrato.objects.create(solicitud=solicitud, numero=numero)
+        return firma
+
+    @extend_schema(request=None, responses={200: FirmaContratoSerializer, 204: None})
+    @action(detail=False, methods=['get'])
+    def mio(self, request):
+        firma = self._firma_de(request)
+        if firma is None:
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        return Response(FirmaContratoSerializer(firma, context={'request': request}).data)
+
+    @extend_schema(request=FirmarContratoSerializer, responses=FirmaContratoSerializer)
+    @action(detail=False, methods=['post'])
+    def firmar(self, request):
+        datos = FirmarContratoSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        como = datos.validated_data['como']
+        firma = self._firma_de(request)
+        if firma is None:
+            raise ValidationError({'non_field_errors': ['Todavía no se te envía el contrato de adhesión.']})
+        with transaction.atomic():
+            try:
+                firma.firmar(como)
+            except DjangoValidationError as error:
+                raise ValidationError({'non_field_errors': error.messages})
+            if como == FirmaContrato.SEGUNDA:
+                firma.solicitud.anotar(
+                    f'La segunda persona beneficiaria ({firma.solicitud.segunda_persona}) firmó en línea el contrato de '
+                    f'adhesión {firma.numero} (huella {firma.huella_segunda[:12]}…).',
+                    evento='CONTRATO_FIRMADO_SEGUNDA',
+                )
+            else:
+                firma.solicitud.anotar(
+                    f'La persona beneficiaria firmó en línea el contrato de adhesión {firma.numero} '
+                    f'(huella {firma.huella[:12]}…). Falta que la Instancia Ejecutora registre la formalización.',
+                    evento='CONTRATO_FIRMADO_BENEFICIARIO',
+                )
+        return Response(FirmaContratoSerializer(firma, context={'request': request}).data)
+
+    @extend_schema(request=ContratoFirmadoSerializer, responses=FirmaContratoSerializer)
+    @action(detail=False, methods=['post'])
+    def pdf(self, request):
+        """Después de firmar, React vuelve a generar el contrato (con el modelo que guardó el Comité) con el sello
+        electrónico de la persona y lo sube aquí. Cada firma nueva reemplaza al anterior: el último tiene todas."""
+        datos = ContratoFirmadoSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        firma = self._firma_de(request)
+        if firma is None or not (firma.firmado_el or firma.firmado_segunda_el):
+            raise ValidationError({'non_field_errors': ['Primero firma el contrato de adhesión.']})
+        if firma.contrato_firmado:
+            firma.contrato_firmado.delete(save=False)
+        firma.contrato_firmado.save(f'{firma.numero or firma.solicitud.folio}_firmado.pdf', datos.validated_data['archivo'])
+        return Response(FirmaContratoSerializer(firma, context={'request': request}).data)

@@ -397,9 +397,8 @@ class AvisosYPlazosPlantacionesTests(BaseFinanzas):
         self.assertIn('No acredita la posesión.', mail.outbox[-1].body)
 
     def test_limite_para_firmar_el_contrato(self):
-        from aprobacion.models import limite_firma
         from datetime import date
         self.solicitud.fecha_aprobacion_comite = None
-        self.assertIsNone(limite_firma(self.solicitud))  # sin publicación de resultados no corre el plazo
+        self.assertIsNone(self.solicitud.fecha_limite_firma)  # sin publicación de resultados no corre el plazo
         self.solicitud.fecha_aprobacion_comite = date(2026, 3, 2)  # lunes
-        self.assertEqual(limite_firma(self.solicitud), date(2026, 3, 16))  # 10 días hábiles (RO 8.1.9 b, d)
+        self.assertEqual(self.solicitud.fecha_limite_firma, date(2026, 3, 16))  # 10 días hábiles (RO 8.1.9 b, d)

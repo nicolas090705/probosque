@@ -20,7 +20,6 @@ from registro.apoyos import (
 from registro.geo import leer_poligono_subido
 from registro.models import Convocatoria, Documento, Solicitud
 from registro.plazos import sumar_dias_habiles, ultimo_dia_habil_de_septiembre
-from registro.validadores import clabe_valida
 
 from . import criterios_mfs, criterios_ps, criterios_rhf
 
@@ -64,8 +63,9 @@ class CuentaBancaria(models.Model):
             # HU-2.8-01: ya forman parte del expediente del contrato formalizado
             raise ValidationError('Tu contrato ya se formalizó con esta cuenta. Para cambiarla acude a tu Delegación Regional.')
         errores = {}
-        if not clabe_valida(self.clabe or ''):
-            errores['clabe'] = 'La CLABE debe tener 18 dígitos y un dígito de control válido.'
+        # Se acepta cualquier número (decisión del equipo): ya no se revisan los 18 dígitos ni el dígito de control
+        if not (self.clabe or '').strip().isdigit():
+            errores['clabe'] = 'Escribe el número de cuenta (solo números).'
         if self.estado_cuenta and not self.estado_cuenta.name.lower().endswith(self.FORMATOS_ESTADO_CUENTA):
             errores['estado_cuenta'] = 'El estado de cuenta debe ser PDF, JPG o PNG.'
         if self.solicitud_id and pide_cuenta_mancomunada(self.solicitud):
@@ -654,14 +654,15 @@ class Dictamen(models.Model):
     def evaluar_juridico_rhf(self):
         """Restauración (RO RHF 10.1 b): la Unidad Jurídica contesta la lista de requisitos legales. El inciso f
         (Listado de Incumplidos y reintegros pendientes) lo contesta el sistema con los reintegros con bloqueo."""
-        from finanzas.models import bloqueo_de  # import aquí: finanzas importa este archivo
+        from finanzas.models import baja_que_bloquea, bloqueo_de  # import aquí: finanzas importa este archivo
         s = self.solicitud
         # Restauración y Plantaciones (RO PS 10.1 b) usan la misma revisión, cada una con su lista
         criterios = criterios_de(s)
         conceptos = list(hectareas_pedidas(s))
         evaluacion = {'JURIDICA': dict((self.evaluacion or {}).get('JURIDICA') or {})}
         evaluacion['JURIDICA'][getattr(criterios, 'CRITERIO_BLOQUEO', 'f')] = (
-            bloqueo_de(s.correo, s.nombres, s.primer_apellido, s.segundo_apellido) is None)
+            bloqueo_de(s.correo, s.nombres, s.primer_apellido, s.segundo_apellido) is None
+            and baja_que_bloquea(s.correo, s.nombres, s.primer_apellido, s.segundo_apellido) is None)
         pendientes = criterios.faltantes(['JURIDICA'], evaluacion, conceptos)
         if pendientes:
             raise ValidationError({'evaluacion': ['Contesta Sí o No en todos los requisitos. Faltan:', *pendientes]})
@@ -717,18 +718,19 @@ class Dictamen(models.Model):
     def desglose(self):
         """Criterios de priorización con los puntos que suma cada uno, para que el Comité vea de dónde sale el
         puntaje (HU-2.5-01). [{criterio, texto, cumple, puntos}]. Vacío si no es dictamen técnico.
-          RHF: cada criterio de priorización cumplido suma 1 (las RO no les dan puntos, RO RHF 8.1.2).
+          RHF y PS: cada criterio de priorización cumplido suma 1 (las RO no les dan puntos, 8.1.2).
           MFS: los puntos de Sí o No de la tabla de las RO MFS 8.1.1.3."""
         if self.tipo != self.Tipo.TECNICO or not self.evaluacion:
             return []
-        if es_rhf(self.solicitud):
+        criterios = criterios_de(self.solicitud)
+        if criterios is not None:  # Restauración y Plantaciones
             diagnostico = DiagnosticoTecnico.objects.filter(solicitud=self.solicitud).first()
             conceptos = list(diagnostico.hectareas_por_concepto()) if diagnostico else []
             dadas = self.evaluacion.get('PRIORIZACION') or {}
             return [
                 {'criterio': f'8.1.2 {c[0]})', 'texto': c[1], 'cumple': dadas.get(c[0]) is True,
                  'puntos': 1 if dadas.get(c[0]) is True else 0}
-                for c in criterios_rhf.criterios_que_aplican('PRIORIZACION', conceptos)
+                for c in criterios.criterios_que_aplican('PRIORIZACION', conceptos)
             ]
         filas = []
         for clave, respuestas in self.evaluacion.items():
@@ -746,7 +748,7 @@ class Dictamen(models.Model):
         area = 'El área técnica' if self.tipo == self.Tipo.TECNICO else 'La Unidad Jurídica'
         texto = f'{area} emitió dictamen {self.get_tipo_display().lower()} {"favorable" if self.resultado == self.Resultado.FAVORABLE else "desfavorable"}.'
         if self.tipo == self.Tipo.TECNICO and self.puntaje is not None:
-            texto += f' Puntaje{" de priorización" if es_rhf(self.solicitud) else ""}: {self.puntaje} de 100.'
+            texto += f' Puntaje{" de priorización" if criterios_de(self.solicitud) is not None else ""}: {self.puntaje} de 100.'
         if self.observaciones.strip():
             texto += f' Observaciones: {self.observaciones.strip()}'
         return texto
@@ -755,7 +757,7 @@ class Dictamen(models.Model):
         nuevo = self._state.adding
         if nuevo and self.tipo == self.Tipo.TECNICO:
             self.evaluar_tecnico()  # el serializer validó otra copia: aquí se recalcula sobre la que se guarda
-        elif nuevo and es_rhf(self.solicitud):
+        elif nuevo and criterios_de(self.solicitud) is not None:
             self.evaluar_juridico_rhf()
         # atomic: o se guardan el dictamen Y el cambio de estado, o ninguno de los dos
         with transaction.atomic():
@@ -919,102 +921,60 @@ def fecha_envio_contrato(solicitud):
 
 
 class FirmaContrato(models.Model):
-    """HU-2.8-01 · Firma electrónica simple del contrato de adhesión por la persona beneficiaria.
-    En lugar de imprimir, firmar a mano y escanear, la persona entra a "Mis solicitudes", lee el contrato,
-    marca "Acepto" y presiona "Firmar". Se guarda:
-      - el PDF exacto que firmó (contrato_pdf),
-      - la fecha y hora de la firma,
-      - una huella SHA-256 que identifica esa firma: se calcula con el contenido del PDF, el folio,
-        la fecha y hora y la cuenta que firmó. Si alguien cambia el PDF guardado, la huella ya no coincide.
-    Estados del contrato que ve el sistema: PENDIENTE (aún no se envía) → EN_FIRMA (enviado) → FIRMADO."""
+    """HU-2.8-01 · La persona beneficiaria firma su contrato de adhesión desde su cuenta, con un botón.
+    Se crea al enviar el contrato (HU-2.7-01) con la copia del PDF que se mandó por correo; al firmar se guardan
+    la fecha y hora y una huella SHA-256 (del PDF, el folio, el número y la hora) como constancia de que firmó
+    ESE documento. Es una firma electrónica simple: si PROBOSQUE pide e.firma (FIEL), queda por definir.
+    La Instancia Ejecutora la ve en Formalización como "firmado por la persona beneficiaria"."""
 
-    solicitud = models.OneToOneField(
-        Solicitud, on_delete=models.CASCADE, primary_key=True, related_name='firma_contrato'
-    )
-    firmado_en = models.DateTimeField()
-    firmante = models.CharField(max_length=200)  # nombre de la persona beneficiaria
-    huella = models.CharField(max_length=64, unique=True)  # SHA-256 en hexadecimal
-    contrato_pdf = models.FileField(upload_to='contratos/firmados/%Y/')
+    solicitud = models.OneToOneField(Solicitud, on_delete=models.CASCADE, primary_key=True, related_name='firma_contrato')
+    numero = models.CharField(max_length=40)
+    contrato = models.FileField(upload_to='contratos/enviados/%Y/', blank=True)  # vacío en contratos enviados antes
+    enviado_el = models.DateTimeField(default=timezone.now)
+    firmado_comite_el = models.DateTimeField(null=True, blank=True)  # el contrato se genera ya firmado por el Comité
+    firmado_el = models.DateTimeField(null=True, blank=True)  # firma de la persona beneficiaria
+    huella = models.CharField(max_length=64, blank=True)
+    # Segunda persona beneficiaria (si la designó): firma desde la misma cuenta, con su propio botón
+    firmado_segunda_el = models.DateTimeField(null=True, blank=True)
+    huella_segunda = models.CharField(max_length=64, blank=True)
+    # Modelo del documento (el mismo JSON que React convierte en PDF): con él, al firmar, se vuelve a generar
+    # el contrato con el sello electrónico de quien firma. Vacío en contratos enviados antes de este cambio.
+    modelo = models.JSONField(null=True, blank=True)
+    # El contrato con las firmas electrónicas que ya tiene (Comité + persona beneficiaria + segunda persona)
+    contrato_firmado = models.FileField(upload_to='contratos/firmados/%Y/', blank=True)
 
     class Meta:
         verbose_name = 'firma de contrato'
         verbose_name_plural = 'firmas de contratos'
 
     def __str__(self):
-        return f'Firma de {self.solicitud}'
+        return f'Firma del contrato {self.numero}'
 
-    @staticmethod
-    def calcular_huella(contenido, solicitud, firmado_en, usuario_id):
-        """El "código hash": cualquier cambio en el PDF, el folio, la hora o la cuenta da otra huella."""
-        datos = contenido + f'|{solicitud.folio}|{firmado_en.isoformat()}|{usuario_id}'.encode()
-        return hashlib.sha256(datos).hexdigest()
+    TITULAR, SEGUNDA = 'TITULAR', 'SEGUNDA'
 
-    def huella_valida(self, usuario_id):
-        """Vuelve a calcular la huella con el PDF guardado: True si nadie lo modificó."""
-        self.contrato_pdf.open('rb')
-        try:
-            contenido = self.contrato_pdf.read()
-        finally:
-            self.contrato_pdf.close()
-        return self.calcular_huella(contenido, self.solicitud, self.firmado_en, usuario_id) == self.huella
-
-
-def estado_contrato(solicitud):
-    """PENDIENTE (no se ha enviado) · EN_FIRMA (enviado, falta la firma) · FIRMADO · FORMALIZADO."""
-    if Formalizacion.objects.filter(solicitud=solicitud).exists():
-        return 'FORMALIZADO'
-    if FirmaContrato.objects.filter(solicitud=solicitud).exists():
-        return 'FIRMADO'
-    if fecha_envio_contrato(solicitud):
-        return 'EN_FIRMA'
-    return 'PENDIENTE'
-
-
-def limite_firma(solicitud):
-    """Plantaciones: último día para firmar el contrato, 10 días hábiles después de la publicación de resultados
-    (RO PS 8.1.9 b, inciso d). None en los demás programas o si el Comité aún no aprueba."""
-    if not es_ps(solicitud) or not solicitud.fecha_aprobacion_comite:
-        return None
-    return sumar_dias_habiles(solicitud.fecha_aprobacion_comite, 10)
-
-
-def firmar_contrato(solicitud, usuario, archivo):
-    """La persona beneficiaria firma su contrato (botón "Firmar"). Regresa la FirmaContrato creada."""
-    if not es_ps(solicitud):
-        raise ValidationError('La firma con botón es de Plantaciones Sustentables; este programa firma en su Delegación.')
-    if solicitud.estado != Solicitud.Estado.BENEFICIARIO:
-        raise ValidationError('Solo firman su contrato las personas beneficiarias.')
-    if fecha_envio_contrato(solicitud) is None:
-        raise ValidationError('Todavía no te envían el contrato de adhesión: lo envía el Comité.')
-    if FirmaContrato.objects.filter(solicitud=solicitud).exists():
-        raise ValidationError('Este contrato ya está firmado.')
-    if not archivo.name.lower().endswith('.pdf'):
-        raise ValidationError({'contrato': 'El contrato debe ser un PDF.'})
-    contenido = archivo.read()
-    archivo.seek(0)
-    firmado_en = timezone.now().replace(microsecond=0)
-    firma = FirmaContrato(
-        solicitud=solicitud,
-        firmado_en=firmado_en,
-        firmante=' '.join(filter(None, [solicitud.nombres, solicitud.primer_apellido, solicitud.segundo_apellido])),
-        huella=FirmaContrato.calcular_huella(contenido, solicitud, firmado_en, usuario.pk),
-    )
-    firma.contrato_pdf.save(archivo.name, archivo, save=False)
-    # No se bloquea la firma tardía (el expediente quedaría sin salida): se deja escrito para que el Comité decida
-    limite = limite_firma(solicitud)
-    tarde = (
-        f' Firmó después del plazo de 10 días hábiles (venció el {limite:%d/%m/%Y}): es causa de baja que '
-        'resuelve el Comité (RO PS 8.1.9 b, inciso d).'
-        if limite and timezone.localdate() > limite else ''
-    )
-    with transaction.atomic():
-        firma.save()
-        solicitud.anotar(
-            f'La persona beneficiaria firmó electrónicamente su contrato de adhesión '
-            f'(huella SHA-256 {firma.huella[:16]}…).' + tarde,
-            evento='CONTRATO_FIRMADO',
-        )
-    return firma
+    def firmar(self, como=TITULAR):
+        """Firma la persona beneficiaria (TITULAR) o la segunda persona beneficiaria (SEGUNDA), en cualquier orden.
+        Lanza ValidationError si no se puede."""
+        if self.solicitud.estado != Solicitud.Estado.BENEFICIARIO:
+            raise ValidationError('Solo las personas beneficiarias firman el contrato de adhesión.')
+        segunda = como == self.SEGUNDA
+        if segunda and not self.solicitud.segunda_persona:
+            raise ValidationError('La solicitud no tiene segunda persona beneficiaria designada.')
+        campo_fecha, campo_huella = ('firmado_segunda_el', 'huella_segunda') if segunda else ('firmado_el', 'huella')
+        anterior = getattr(self, campo_fecha)
+        if anterior:
+            quien = 'La segunda persona beneficiaria ya firmó' if segunda else 'Ya firmaste tu contrato'
+            raise ValidationError(f'{quien} el {timezone.localtime(anterior):%d/%m/%Y a las %H:%M}.')
+        momento = timezone.now()
+        contenido = b''
+        if self.contrato:
+            with self.contrato.open('rb') as archivo:
+                contenido = archivo.read()
+        # La huella incluye quién firma: así la de la titular y la de la segunda persona son distintas
+        sello = f'{self.solicitud.folio}|{self.numero}|{como}|{momento.isoformat()}'.encode()
+        setattr(self, campo_fecha, momento)
+        setattr(self, campo_huella, hashlib.sha256(contenido + sello).hexdigest())
+        self.save(update_fields=[campo_fecha, campo_huella])
 
 
 class Formalizacion(models.Model):
