@@ -40,9 +40,9 @@ export default function Certificados() {
     return <p className="app-aviso app-aviso--suelto" role="status">Cargando certificados...</p>;
   }
 
-  // RO RHF 8.2: Restauración no lleva certificado (el apoyo concluye con el cierre y el Padrón Único)
+  // RO RHF 8.2 y RO PS 8.2: Restauración y Plantaciones no llevan certificado (concluyen con el cierre y el Padrón Único)
   const concluidos = beneficiariosDe(convocatorias, solicitudes).filter((f) => datos.cierres[f.id]?.resultado === "CONCLUIDO");
-  const filas = concluidos.filter((f) => f.programa !== "restauracion");
+  const filas = concluidos.filter((f) => !["restauracion", "plantaciones"].includes(f.programa));
   const sinCertificado = concluidos.length - filas.length;
   const entregados = filas.filter((f) => datos.certificados[f.id]?.enviadoEl).length;
   const filaAbierta = filas.find((f) => f.id === abierta);
@@ -96,7 +96,7 @@ export default function Certificados() {
       {sinCertificado > 0 && (
         <p className="app-aviso" role="status">
           {sinCertificado === 1 ? "1 expediente concluido" : `${sinCertificado} expedientes concluidos`} de Restauración
-          Hidrológico-Forestal no aparece{sinCertificado === 1 ? "" : "n"} aquí: sus Reglas de Operación (8.2) dan el
+          Hidrológico-Forestal o de Plantaciones Sustentables no aparece{sinCertificado === 1 ? "" : "n"} aquí: sus Reglas de Operación (8.2) dan el
           apoyo por concluido con el cierre del expediente y su envío al Padrón Único, sin certificado de graduación.
         </p>
       )}

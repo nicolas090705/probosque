@@ -347,7 +347,11 @@ function Bitacora({ fila, onCerrar, onRegistrada }) {
               </>
             )}
             <div className="app-campo fo-ancho">
-              <label htmlFor="se-observaciones">Observaciones</label>
+              <label htmlFor="se-observaciones">
+                {esVerificacionPs && esperado?.cumple && Number(datos.porcentajeEjecutado) < 100
+                  ? "Justificación de la persona beneficiaria por no concluir el 100% (RO 7.2, criterio general 10)"
+                  : "Observaciones"}
+              </label>
               <textarea rows={3} {...campo("observaciones")} />
               {mensaje("observaciones")}
             </div>

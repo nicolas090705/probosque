@@ -72,7 +72,7 @@ docker compose exec backend python manage.py datos_prueba
 | 2 | `delegacion.toluca@probosque.test` | Recepción y Visitas de campo | El cotejo de documentos y la visita de un predio: mapa, hectáreas aptas, criterios, fotos y desviaciones |
 | 3 | `tecnico@probosque.test` | Dictamen técnico | "Evaluar predio": criterios y puntaje de priorización |
 | 4 | `juridico@probosque.test` | Dictámenes | La lista de requisitos legales |
-| 5 | `capitan@probosque.test` | Listados | El techo presupuestal, el orden por puntaje y el botón para aprobar el listado |
+| 5 | `coordinador@probosque.test` | Listados | El techo presupuestal, el orden por puntaje y el botón para aprobar el listado |
 | 6 | `juridico@probosque.test` | Contratos | "Ver": el contrato con las cláusulas de Plantaciones |
 | 7 | la cuenta del beneficiario | Mis solicitudes | Pestaña "Contrato y datos bancarios": la firma con botón y su huella |
 | 8 | `finanzas@probosque.test` | Nómina | Las dos ministraciones con su comprobante |
@@ -83,7 +83,7 @@ docker compose exec backend python manage.py datos_prueba
 
 El paso 12 es el mejor para enseñar el sistema: el expediente está ordenado en carpetas numeradas (01 Solicitud y
 documentos … 13 Historial) donde queda todo el trámite. Cada cuenta ve solo las carpetas de su área; el Comité, su
-Capitán y la Dirección General ven todas.
+Coordinador y la Dirección General ven todas.
 
 La cuenta del beneficiario del paso 7 es el correo que imprime el comando de la sección 4 (por ejemplo
 `escenario-plantaciones-6@datos-prueba.mx`), con la misma contraseña.
@@ -106,6 +106,13 @@ Variantes:
 docker compose exec backend python manage.py escenario_plantaciones --ejecutado 100  # se paga completo
 docker compose exec backend python manage.py escenario_plantaciones --ejecutado 55   # sin segunda: reintegro
 docker compose exec backend python manage.py estadisticas_plantaciones               # sumas y conteos
+```
+
+Para tener un expediente esperando en cada etapa (y poder trabajar con cada cuenta):
+
+```bash
+docker compose exec backend python manage.py datos_ps            # los crea
+docker compose exec backend python manage.py datos_ps --borrar   # quita solo esos
 ```
 
 ---

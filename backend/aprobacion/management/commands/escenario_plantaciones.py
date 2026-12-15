@@ -40,6 +40,18 @@ TEXTO_CONVOCATORIA = 'Escenario completo (comando escenario_plantaciones)'
 
 class Command(EscenarioRestauracion):
     help = 'Recorre un expediente de Plantaciones Sustentables de principio a fin por la API y muestra los montos.'
+    datos = DATOS
+    prefijo = f'escenario-{PROGRAMA}'  # correo de las solicitudes que crea el comando
+    texto_convocatoria = TEXTO_CONVOCATORIA
+
+    def etapa(self, clave):
+        """Marca hasta dónde llegó el expediente. Aquí no hace nada; datos_ps se detiene en la que le piden."""
+
+    def crear_convocatoria(self, hoy):
+        return Convocatoria.objects.create(
+            programa=Programa.objects.get(clave=PROGRAMA), texto=self.texto_convocatoria,
+            fecha_apertura=hoy - timedelta(days=30), fecha_clausura=hoy + timedelta(days=60),
+        )
 
     def add_arguments(self, parser):
         parser.add_argument('--ejecutado', type=Decimal, default=Decimal(85),
@@ -65,7 +77,7 @@ class Command(EscenarioRestauracion):
         """Cada corrida usa su propia convocatoria (un listado se aprueba una sola vez). Al terminar se cierra el
         registro para que el portal no muestre varias convocatorias de Plantaciones abiertas a la vez."""
         ayer = timezone.localdate() - timedelta(days=1)
-        Convocatoria.objects.filter(texto=TEXTO_CONVOCATORIA, fecha_clausura__gt=ayer).update(fecha_clausura=ayer)
+        Convocatoria.objects.filter(texto=self.texto_convocatoria, fecha_clausura__gt=ayer).update(fecha_clausura=ayer)
 
     def regla(self, texto, respuesta):
         """Un paso que las RO NO permiten: la API debe contestar 400. Se muestra el motivo, como lo vería React."""
@@ -82,18 +94,15 @@ class Command(EscenarioRestauracion):
         beneficiario = APIClient(HTTP_HOST=host)  # con el token de su cuenta
 
         # 1. Convocatoria propia y solicitud con su polígono (HU-1.2-01 y HU-1.3-01)
-        convocatoria = Convocatoria.objects.create(
-            programa=Programa.objects.get(clave=PROGRAMA), texto=TEXTO_CONVOCATORIA,
-            fecha_apertura=hoy - timedelta(days=30), fecha_clausura=hoy + timedelta(days=60),
-        )
+        convocatoria = self.crear_convocatoria(hoy)
         base = next(s for s in SOLICITUDES if s['programa'] == PROGRAMA)
-        n = Solicitud.objects.filter(correo__startswith=f'escenario-{PROGRAMA}').count() + 1
-        correo = f'escenario-{PROGRAMA}-{n}@datos-prueba.mx'
+        n = Solicitud.objects.filter(correo__startswith=self.prefijo).count() + 1
+        correo = f'{self.prefijo}-{n}@datos-prueba.mx'
         solicitud = Solicitud(
             convocatoria=convocatoria, tipo_persona=base.get('tipo_persona', 'Núcleo Agrario'),
             nombres=base['nombres'], primer_apellido=base['primer_apellido'],
             segundo_apellido=base.get('segundo_apellido', ''), telefono='7221234567', correo=correo,
-            delegacion=base['delegacion'], municipio=base['municipio'], datos_programa={**base['datos'], **DATOS},
+            delegacion=base['delegacion'], municipio=base['municipio'], datos_programa={**base['datos'], **self.datos},
         )
         solicitud.full_clean()  # aquí se revisan el concepto y su superficie mínima y máxima (RO PS 7.2)
         solicitud.save()
@@ -114,9 +123,11 @@ class Command(EscenarioRestauracion):
         self.stdout.write(f"    {apoyo['conceptos'][0]['modalidad']} → ${monto:,.2f} "
                           f"(${apoyo['primera']:,.2f} y ${apoyo['segunda']:,.2f}); "
                           f"planta: de {planta['minimo']:,} a {planta['maximo']:,} piezas")
+        self.etapa('REGISTRADA')
 
         # 2. Cotejo en ventanilla (HU-2.1-01)
         self.paso('Ventanilla acepta el expediente', api.post(f'/api/expedientes/{sid}/aceptar/'))
+        self.etapa('EN_DICTAMEN')
 
         # 3. Visita de campo del técnico de la Delegación: poligonal, lista Sí/No, fotos y desviaciones (HU-2.2-02)
         self.regla('el dictamen técnico no se emite sin la visita de campo', api.post('/api/dictamenes/', {
@@ -129,12 +140,14 @@ class Command(EscenarioRestauracion):
             'zona_climatica': 'TEMPLADA', 'tipo_vegetacion': 'Terreno agrícola en descanso', 'cobertura_arborea': '5',
             'observaciones': 'Terreno apto para la plantación.',
             'desviaciones': 'La poligonal medida es mayor que la superficie solicitada; se apoya solo lo pedido.',
+            **({'sobrevivencia': '70'} if self.datos['concepto'] == 'mantenimiento' else {}),  # concepto II
             'respuestas': json.dumps(campo),
             'superficies': json.dumps({c['concepto']: float(c['pedidas']) for c in guia['conceptos']}),
             'archivo_poligono': predio_geojson(sid + 5000), 'fotos': [foto()],
         }, format='multipart'))
         self.stdout.write(f"    resultado {d['resultado']}, {d['superficie_verificada']} ha verificadas, "
                           f"coincidencia con lo declarado {d['coincidencia']}%")
+        self.etapa('VISITADA')
 
         # 4. Dictamen técnico con el puntaje de priorización (HU-2.3-01, RO 8.1.2) y dictamen jurídico (HU-2.4-01)
         ev = self.paso('Lista del dictamen técnico', api.get(f'/api/dictamenes/evaluacion-tecnica/?solicitud={sid}'))
@@ -150,6 +163,7 @@ class Command(EscenarioRestauracion):
         self.paso('Dictamen jurídico favorable', api.post('/api/dictamenes/', {
             'solicitud': sid, 'tipo': 'JURIDICO', 'resultado': 'FAVORABLE', 'observaciones': 'Documentación en orden.',
             'evaluacion': contestar_todo(ev['tablas'])}, format='json'))
+        self.etapa('DICTAMINADA')
 
         # 6. Listado definitivo: el monto es tarifa × superficie; el Comité no puede aprobar otro (RO PS 7.2)
         def listado(cantidad):
@@ -163,18 +177,20 @@ class Command(EscenarioRestauracion):
         solicitud.refresh_from_db()
         folio_proyecto = solicitud.folio_proyecto
         self.stdout.write(f'    folio de proyecto {folio_proyecto}')
+        self.etapa('APROBADA')
 
         # 7. Contrato (HU-2.7-01), firma con botón (HU-2.8-01) y datos bancarios (HU-2.9-01)
         token = self.paso('Beneficiario crea su cuenta', api.post('/api/cuentas/beneficiarios/registrar/', {
             'folio': solicitud.folio, 'correo': correo, 'clave': 'probosque2026'}, format='json'))['token']
         beneficiario.credentials(HTTP_AUTHORIZATION=f'Token {token}')
         self.paso('Jurídica genera el contrato', api.post('/api/contratos/generar/', {
-            'solicitud': sid, 'superficie': str(DATOS['superficie']), 'fundamento': 'Reglas de Operación vigentes.'}, format='json'))
+            'solicitud': sid, 'superficie': str(self.datos['superficie']), 'fundamento': 'Reglas de Operación vigentes.'}, format='json'))
         self.paso('Jurídica valida el contrato', api.post('/api/contratos/validar/', {
             'solicitud': sid, 'validado': True}, format='json'))
         self.paso('Comité envía el contrato de adhesión', api.post(f'/api/expedientes/{sid}/enviar-contrato/', {
             'contrato': pdf('contrato.pdf'), 'numero': f'CA-{folio_proyecto}', 'folio_proyecto': folio_proyecto,
         }, format='multipart'))
+        self.etapa('POR_FIRMAR')
         firma = self.paso('Beneficiario firma en línea su contrato', beneficiario.post('/api/firma-contrato/firmar/', {
             'acepto': True, 'como': 'TITULAR'}, format='json'))
         self.stdout.write(f"    huella SHA-256 {firma['huella'][:16]}…")
@@ -191,6 +207,7 @@ class Command(EscenarioRestauracion):
                 'fecha_limite_obligaciones': fecha.isoformat()}, format='multipart')
         self.regla('la fecha límite no pasa del último día hábil de septiembre', formalizar(tope + timedelta(days=15)))
         self.paso(f'Comité formaliza el contrato (obligaciones hasta el {tope:%d/%m/%Y})', formalizar(tope))
+        self.etapa('FORMALIZADA')
 
         # 9. Vale y entrega de planta: sale del inventario del vivero y no ampara más que la tabla "Apoyos por
         #    hectárea" (HU-3.3-01, RO PS 7.2)
@@ -204,12 +221,14 @@ class Command(EscenarioRestauracion):
         emitido = self.paso(f"Vivero emite el vale por {planta['maximo']:,} plantas", vale(planta['maximo']))
         self.paso('Vivero entrega la planta', api.post(
             f"/api/vales-planta/{emitido['id']}/entregar/", {'entregado_el': hoy.isoformat()}, format='multipart'))
+        self.etapa('CON_PLANTA')
 
         # 10. Primera ministración: 70% después de la firma (HU-4.1-01 a 4.1-04)
         esquemas = self.paso('Esquemas de pago de las RO', api.get(f'/api/ministraciones/esquemas/?solicitud={sid}'))
         primera, segunda = self.paso(f"Comité asigna el esquema {esquemas[0]['clave']}", api.post(
             '/api/ministraciones/asignar/', {'solicitud': sid, 'esquema': esquemas[0]['clave']}, format='json'))
         self.pagar(api, sid, primera, hoy)
+        self.etapa('PRIMERA_PAGADA')
 
         # 11. Informe final (aviso de término) y verificación final en campo de la Delegación (HU-3.1-01 y HU-3.2-01)
         self.soportes(api, segunda)

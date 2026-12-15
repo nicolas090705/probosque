@@ -45,8 +45,10 @@ export default function ReportesCumplimiento({ solicitudId }) {
   if (datosContrato === null) return <p className="app-aviso app-aviso--alerta" role="alert">{error}</p>;
 
   const { firmadoEl, fechaLimite, reportes, tipos } = datosContrato;
-  const rhf = solicitudes.find((s) => s.id === solicitudId)?.programa === "restauracion";
-  const tituloDe = (tipo) => (tipo === "FINAL" && rhf ? AVISO_RHF : TITULO[tipo]);
+  const programa = solicitudes.find((s) => s.id === solicitudId)?.programa;
+  const rhf = programa === "restauracion";
+  const ps = programa === "plantaciones"; // RO PS 7.2, criterios 5 y 7: solo avisa el término de sus actividades
+  const tituloDe = (tipo) => (tipo === "FINAL" && (rhf || ps) ? AVISO_RHF : TITULO[tipo]);
   // MFS no reporta por mes: entrega su entregable (bitácora o autorización / solicitud de auditoría) y el final
   const mensual = tipos.includes("PERIODICO");
   const enviados = reportes.filter((r) => r.tipo === "PERIODICO").map((r) => r.periodo);
@@ -102,8 +104,10 @@ export default function ReportesCumplimiento({ solicitudId }) {
     <section className="app-panel db rc" aria-labelledby="rc-titulo">
       <h2 id="rc-titulo" className="app-subtitulo">Reportes de cumplimiento</h2>
       <p className="db-nota">
-        Contrato firmado el {fechaLarga(firmadoEl)}. Entrega un reporte por mes con las actividades que realizaste y
-        sus soportes (fotos, listas, minutas) hasta el {fechaLarga(fechaLimite)}; al terminar, envía tu informe final.
+        Contrato firmado el {fechaLarga(firmadoEl)}.{" "}
+        {ps
+          ? `Plantaciones no pide reportes mensuales: al terminar tus actividades avisa con este informe, a más tardar el ${fechaLarga(fechaLimite)} (RO PS 7.2). Después la Delegación verifica tu predio en campo.`
+          : `Entrega un reporte por mes con las actividades que realizaste y sus soportes (fotos, listas, minutas) hasta el ${fechaLarga(fechaLimite)}; al terminar, envía tu informe final.`}
         {rhf && (
           <>
             {" "}En Restauración ese informe es tu <strong>aviso de término de actividades</strong>: con él, la Delegación

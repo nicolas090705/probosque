@@ -111,7 +111,7 @@ export const CLAUSULAS = {
         ? `El recurso económico de ${pesos(monto)} se entrega en ${setentaTreinta(monto, "a la conclusión de las actividades comprometidas")}, ` +
           "más la planta forestal y el acompañamiento técnico gratuito. La entrega es por transferencia electrónica y, " +
           "solo por causa justificada, con cheque (RO 7.1 y 7.2)."
-        : `${sinRecurso}. En el mantenimiento de plantaciones navideñas el único apoyo es la planta y el acompañamiento técnico (RO 7.2, concepto III).`,
+        : `${sinRecurso}. El único apoyo es la planta y el acompañamiento técnico (RO 7.2: concepto III, o concepto II sin disponibilidad presupuestal).`,
     obligaciones: [
       ["b", "acudir a la visita técnica para delimitar el polígono y a las visitas de verificación o seguimiento"],
       ["e", "recoger la planta en el vivero dentro de los 30 días posteriores a la entrega del Vale de Salida de Planta"],

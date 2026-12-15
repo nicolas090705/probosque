@@ -239,6 +239,9 @@ const valeDesdeApi = (v) => ({
   entregadoEl: v.entregado_el,
 });
 
+// Plantaciones · Inventario del vivero por especie
+const existenciaDesdeApi = (x) => ({ id: x.id, vivero: x.vivero, especie: x.especie, cantidad: x.cantidad, disponible: x.disponible });
+
 // ---------- Módulo 4 · Finanzas ----------
 
 // HU-4.1-01 a 4.1-04 · Una ministración con sus soportes y lo que le falta para turnarse a Finanzas
@@ -263,6 +266,8 @@ const ministracionDesdeApi = (m) => ({
   comprobanteNombre: nombreDeArchivo(m.comprobante),
   notificadaEl: m.notificada_el,
   soportes: m.soportes.map((s) => ({ id: s.id, tipo: s.tipo, tipoTexto: s.tipo_texto, url: s.archivo, nombre: nombreDeArchivo(s.archivo) })),
+  justificacionCheque: m.justificacion_cheque, // Plantaciones: solo si se pagó con cheque (RO PS 7.1)
+  vistoBuenoChequeUrl: m.visto_bueno_cheque,
   pendientes: m.pendientes, // motivos que impiden turnarla (vacío = lista)
 });
 
@@ -755,12 +760,23 @@ export function ProveedorAlmacen({ children }) {
     async leerValesPlanta() {
       return (await pedir("/vales-planta/")).map(valeDesdeApi);
     },
-    // { vivero, especies, cantidad, cartaCompromiso: File | null }
-    async emitirVale(solicitudId, { vivero, especies, cantidad, cartaCompromiso }) {
+    // Plantaciones · Inventario del vivero (necesidad 37)
+    async leerExistencias() {
+      return (await pedir("/existencias-planta/")).map(existenciaDesdeApi);
+    },
+    // { vivero, especie, cantidad }: entrada (+) o merma (−); si la especie ya existe en ese vivero, se suma
+    async moverExistencia(movimiento) {
+      return existenciaDesdeApi(await pedir("/existencias-planta/", { metodo: "POST", datos: movimiento }));
+    },
+    // { vivero, especies, cantidad, cartaCompromiso: File | null } · en Plantaciones, existencia en lugar de vivero y especies
+    async emitirVale(solicitudId, { vivero, especies, existencia, cantidad, cartaCompromiso }) {
       const datos = new FormData();
       datos.append("solicitud", solicitudId);
-      datos.append("vivero", vivero);
-      datos.append("especies", especies);
+      if (existencia) datos.append("existencia", existencia);
+      else {
+        datos.append("vivero", vivero);
+        datos.append("especies", especies);
+      }
       datos.append("cantidad", cantidad);
       if (cartaCompromiso) datos.append("carta_compromiso", cartaCompromiso);
       const vale = valeDesdeApi(await pedir("/vales-planta/", { metodo: "POST", datos }));
@@ -806,13 +822,15 @@ export function ProveedorAlmacen({ children }) {
       return turnada;
     },
     // Finanzas · HU-4.1-03: { formaPago, importe, referencia, pagadaEl, comprobante: File }
-    async registrarPago(ministracion, { formaPago, importe, referencia, pagadaEl, comprobante }) {
+    async registrarPago(ministracion, { formaPago, importe, referencia, pagadaEl, comprobante, justificacionCheque, vistoBuenoCheque }) {
       const datos = new FormData();
       datos.append("forma_pago", formaPago);
       datos.append("importe", importe);
       datos.append("referencia", referencia.trim());
       datos.append("pagada_el", pagadaEl);
       datos.append("comprobante", comprobante);
+      if (formaPago === "CHEQUE" && justificacionCheque) datos.append("justificacion_cheque", justificacionCheque.trim());
+      if (formaPago === "CHEQUE" && vistoBuenoCheque) datos.append("visto_bueno_cheque", vistoBuenoCheque);
       const pagada = ministracionDesdeApi(await pedir(`/ministraciones/${ministracion.id}/pagar/`, { metodo: "POST", datos }));
       actualizar(await pedir(`/solicitudes/${ministracion.solicitud}/`));
       return pagada;
@@ -867,12 +885,16 @@ export function ProveedorAlmacen({ children }) {
     },
     // { causa, motivo, importe, banco, clabe, titular, bloqueo, determinacion: File | null, soportes: [File] }
     // Regresa el reintegro con correoEnviado (false si el correo no salió; el reintegro sí quedó guardado)
-    async registrarReintegro(solicitudId, { causa, motivo, importe, banco, clabe, titular, bloqueo, determinacion, soportes }) {
+    // Planta sin plantar: plantas y precioPlanta en lugar del importe (lo calcula Django)
+    async registrarReintegro(solicitudId, { causa, motivo, importe, plantas, precioPlanta, banco, clabe, titular, bloqueo, determinacion, soportes }) {
       const datos = new FormData();
       datos.append("solicitud", solicitudId);
       datos.append("causa", causa);
       datos.append("motivo", motivo.trim());
-      datos.append("importe", importe);
+      if (causa === "PLANTA_SIN_PLANTAR") {
+        datos.append("plantas_no_establecidas", plantas);
+        datos.append("precio_planta", precioPlanta);
+      } else datos.append("importe", importe);
       datos.append("banco", banco.trim());
       datos.append("clabe", clabe.trim());
       datos.append("titular", titular.trim());
@@ -1029,6 +1051,15 @@ export function ProveedorAlmacen({ children }) {
     async leerDiagnosticos() {
       return pedir("/diagnosticos/");
     },
+    // Plantaciones · Agenda de visitas técnicas (necesidad 11): { fecha, hora, lugar, tecnico }
+    async leerVisitas() {
+      return pedir("/diagnosticos/visitas/");
+    },
+    async programarVisita(solicitud, cita) {
+      const visita = await pedir("/diagnosticos/programar/", { metodo: "POST", datos: { solicitud, ...cita } });
+      actualizar(await pedir(`/solicitudes/${solicitud}/`));
+      return visita;
+    },
     // Unidad Jurídica · HU-2.7-01 (RHF): superficie verificada en campo, la que asienta el contrato (RO RHF 8.1.7 g)
     async superficieVerificada(id) {
       const [diagnostico] = await pedir(`/diagnosticos/?solicitud=${id}`);
@@ -1045,6 +1076,7 @@ export function ProveedorAlmacen({ children }) {
       datos.append("tipo_vegetacion", d.tipoVegetacion);
       datos.append("cobertura_arborea", d.coberturaArborea);
       if (d.sobrevivencia !== "" && d.sobrevivencia !== null) datos.append("sobrevivencia", d.sobrevivencia);
+      if (d.acuerdoSobrevivencia) datos.append("acuerdo_sobrevivencia", d.acuerdoSobrevivencia);
       datos.append("observaciones", d.observaciones ?? "");
       datos.append("desviaciones", d.desviaciones ?? "");
       datos.append("respuestas", JSON.stringify(d.respuestas)); // multipart no manda objetos: va como texto JSON

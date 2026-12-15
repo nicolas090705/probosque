@@ -46,6 +46,12 @@ describe("Diagnóstico Técnico (HU-2.2-01)", () => {
     const errores = validarDiagnostico({ ...base, datos: { ...datos, sobrevivencia: "" }, conPoligono: false, conFotos: false });
     expect(Object.keys(errores).sort()).toEqual(["fotos", "poligono", "sobrevivencia"]);
   });
+  it("el mantenimiento de Plantaciones también pide sobrevivencia (RO PS 7.2 II)", () => {
+    const ps = { ...base, guia: { ...guia, conceptos: [{ concepto: "mantenimiento", pedidas: 2 }] }, superficies: { mantenimiento: 2 } };
+    expect(validarDiagnostico({ ...ps, datos: { ...datos, sobrevivencia: "" } }).sobrevivencia).toMatch(/Mantenimiento/);
+    expect(validarDiagnostico({ ...ps, datos: { ...datos, sobrevivencia: "120" } }).sobrevivencia).toMatch(/0 y 100/);
+    expect(validarDiagnostico({ ...ps, datos: { ...datos, sobrevivencia: "70" } }).sobrevivencia).toBeUndefined();
+  });
   it("todos los criterios de campo deben contestarse", () => {
     expect(validarDiagnostico({ ...base, respuestas: {} }).respuestas).toMatch(/faltan 1/);
   });

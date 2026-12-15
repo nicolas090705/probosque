@@ -98,11 +98,13 @@ Son lecturas de las RO que el equipo tomó para poder programar; si PROBOSQUE di
 | 1,250 piezas del concepto III | Por hectárea, porque la tabla se titula "Apoyos por hectárea" | `PLANTA_REPOSICION` |
 | Tipos que no son maderable ni navideño (agave, celulósico, follaje, agroforestal...) | Usan el rango de "no maderables", 800 a 2,500 por ha | `TIPOS_PLANTACION_PS` |
 | Septiembre de qué año | El septiembre siguiente a la firma del contrato | `ultimo_dia_habil_de_septiembre` |
-| Concepto II sin presupuesto ("solo planta") | El monto es siempre $5,000/ha; el caso sin recurso no está modelado | `calcular_apoyo_ps` |
+| Planta que se repone en el concepto II | 2,500 por ha × la parte que murió, hasta 1,250 por ha | `DENSIDAD_MAXIMA_PS` |
+| Capa de áreas naturales protegidas | No distingue federales de estatales: conviene cargar solo las federales | `cargar_zonas` |
+| Hasta cuándo se puede sustituir a alguien | Las RO hablan de la temporada de actividades, sin fecha; no se limita | `Sustitucion` |
 | Peso de los criterios de priorización | Las RO no dan puntos: todos pesan igual (puntaje = % de criterios cumplidos) | `puntaje_priorizacion` en `criterios_ps.py` |
 | Datos de campo (zona climática, cobertura) | Se reutilizan los de Restauración; el FO de Plantaciones podría pedir otros | `DiagnosticoTecnico` |
 | Sobreposición con ANP u otras capas | Solo se informa, no hace inelegible | `evaluacion_tecnica_ps` |
-| Firma después de los 10 días hábiles | Se anota, no se da de baja a la persona | `firmar_contrato` |
+| Firma después de los 10 días hábiles | Se anota; la baja la decide el Comité, y solo con el plazo vencido | `firmar_contrato`, `Sancion` |
 
 ---
 
@@ -146,7 +148,7 @@ programa) · ⏳ falta para Plantaciones
 | Dictámenes aprobados y que el monto concuerde | ✅ | El listado rechaza un monto distinto a tarifa × superficie |
 | Número del criterio de priorización para ir sumando | ✅ | El dictamen técnico de Plantaciones contesta los criterios del RO 8.1.2 por inciso y suma el puntaje (en el escenario: 4 de 6 = 66.67) |
 | Desempate por fecha y hora de la solicitud | ✅ | El listado ordena por el puntaje del dictamen técnico y, si empatan, va primero la que se registró antes (fecha de registro y, el mismo día, orden de llegada). La base del equipo ya no guarda la hora exacta |
-| Rol Presidencia y cierre de acciones del Comité | ✅ | La cuenta `capitan@probosque.test` (Capitán del Comité) aprueba el listado definitivo; el cierre del expediente se hace en la pantalla Cierre del módulo 5, y el escenario de Plantaciones llega hasta ahí |
+| Rol Presidencia y cierre de acciones del Comité | ✅ | La cuenta `coordinador@probosque.test` (Coordinador del Comité) aprueba el listado definitivo; el cierre del expediente se hace en la pantalla Cierre del módulo 5, y el escenario de Plantaciones llega hasta ahí |
 | Flujo y reglas de operación | ✅ | Secciones 1 y 3 de este documento |
 | Todo lo generado se revisa en el expediente | ✅ | Pantalla Expedientes → Abrir (`/#/expediente/<folio>`): carpetas numeradas, de 01 Solicitud a 13 Historial (revisada con un expediente PS) |
 | Ministraciones como una nómina | ✅ | Pantalla Nómina (cuenta de Finanzas); el escenario paga las dos ministraciones y adjunta su comprobante |
@@ -191,9 +193,7 @@ del listado decía un orden distinto al real.
 
 | Pendiente | Por qué no entró | Depende de |
 |---|---|---|
-| Reasignar recursos a la lista de espera | Hoy solo se logra reabriendo el listado | Decisión del equipo |
-| Concepto II sin presupuesto ("solo planta") | El monto es siempre $5,000/ha | Definir con PROBOSQUE |
-| Inventario de planta por especie en el vivero | No hay historia de usuario que lo pida | Decisión del equipo |
+| Inicio de sesión real en el servidor | La cuenta se valida en el navegador en todo el portal | Decisión del equipo |
 
 ## Ajuste a la base del equipo (9 de diciembre de 2026)
 
@@ -208,7 +208,41 @@ Lo que cambió para Plantaciones:
 | Visita de campo | La registra la cuenta de la Delegación Regional (ya no existe la cuenta de técnico de campo) |
 | Contrato | El Comité no lo puede enviar sin que la Unidad Jurídica lo genere y valide |
 | Comprobante de pago | Finanzas adjunta el comprobante del banco; el sistema ya no genera uno |
-| Cola de votos del Comité | Se quitó en la base; el listado lo aprueba el Capitán del Comité |
+| Cola de votos del Comité | Se quitó en la base; el listado lo aprueba el Coordinador del Comité |
 | Cierre | El escenario ahora llega al acta de verificación final, el cierre del expediente y el Padrón Único (módulo 5) |
 | Expediente | Se consulta por carpetas numeradas según el rol, desde la pantalla Expedientes |
 | Documentos | `GUIA.md`, `RECORRIDO.md` y la guía de usuario en Word (`Guia_de_usuario_Plantaciones.docx`, PR #16) ya describen estas pantallas y cuentas |
+
+## Reglas de las RO PS 2026 que entraron el 15 de diciembre de 2026
+
+**Idea central:** con esto quedan cubiertas las 38 necesidades. El flujo completo está en
+[`flujo_ps.puml`](flujo_ps.puml).
+
+| Regla | Numeral | Qué hace el sistema |
+|---|---|---|
+| Sobrevivencia en el mantenimiento | 7.2 II y 9.4.3 | Se mide en la visita. Menos del 50% es "no factible", salvo acuerdo del Comité en PDF. Solo se repone la planta muerta |
+| Apoyo solo con planta | 7.2 II | Si no hay dinero, el Comité marca "solo planta": se aprueba con $0, sin ministraciones |
+| Mantenimiento navideño | 7.2 III | La visita revisa la comercialización o el siniestro |
+| Inventario del vivero | 7.2, criterio 8 | El vale sale de la planta registrada por vivero y especie; puede haber un vale por especie |
+| Vale vencido | 8.1.7 | A los 30 días la persona pierde esa planta y vuelve al inventario |
+| Especie en área protegida | 7.2 | No se emite vale de Pinus patula para plantar dentro de un área natural protegida |
+| Agenda de la visita | necesidad 11 | La Delegación programa la cita y se avisa por correo |
+| Firma en línea | 8.1.9 | Se usa la firma en línea del equipo |
+| Aviso de término | 7.2, criterios 5 y 7 | No hay reportes mensuales, solo el informe final |
+| Ajuste de 70% a 99% | 7.2, criterio 10 | Pide la justificación de la persona; sin ella no se acepta |
+| Pago con cheque | 7.1 | Solo con causa justificada y visto bueno en PDF |
+| CLABE | necesidad 33 | Revisa los 18 dígitos y el dígito de control |
+| Planta que no se plantó | 8.1.9 c | Se reintegra: piezas × precio oficial |
+| Baja y sustitución | 8.1.9 e y 10.2 | Baja por falta de firma solo con el plazo vencido; entra quien sigue en la lista de espera |
+| Conclusión | 8.2 | Sin certificado de graduación: termina con el cierre y el Padrón Único |
+
+Migraciones: `aprobacion/0018`, `finanzas/0004` y `0005`, `seguimiento/0004`. Pruebas: `finanzas/tests_plantaciones_ro.py`.
+
+### Expedientes de demostración
+
+```bash
+docker compose exec backend python manage.py datos_ps            # un expediente detenido en cada etapa
+docker compose exec backend python manage.py datos_ps --borrar   # quita solo esos
+```
+
+Al crearlos dice el folio, la etapa y a qué rol le toca seguir.

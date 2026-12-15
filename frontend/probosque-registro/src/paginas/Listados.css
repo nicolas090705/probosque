@@ -236,3 +236,7 @@
 .li-tardias {
   margin-block: 8px 24px;
 }
+
+/* Plantaciones, concepto II: apoyo solo con planta cuando no hay presupuesto */
+.li-solo-planta { display: flex; gap: 0.35rem; align-items: center; justify-content: flex-end; font-size: 0.8rem; }
+.li-solo-planta input { width: auto; }

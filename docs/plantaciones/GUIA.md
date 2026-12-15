@@ -46,8 +46,8 @@ Todas las cuentas de demostración usan la contraseña `probosque2026`.
 | `tecnico@probosque.test` | Área Técnica | Emite el dictamen técnico con puntaje y registra la evaluación de campo |
 | `juridico@probosque.test` | Unidad Jurídica | Dictamen jurídico, contratos y reintegros |
 | `comite@probosque.test` | Instancia Ejecutora / Comité | Prepara el listado, envía y formaliza contratos, asigna ministraciones, cierra el expediente |
-| `capitan@probosque.test` | Capitán del Comité | Lo mismo que el Comité y además aprueba el listado definitivo |
-| `vivero@probosque.test` | Vivero | Vales de salida de planta |
+| `coordinador@probosque.test` | Coordinador del Comité | Lo mismo que el Comité y además aprueba el listado definitivo |
+| `vivero@probosque.test` | Vivero | Inventario de planta y vales de salida |
 | `servicios@probosque.test` | Área Responsable del Programa | Arma la solicitud de pago |
 | `finanzas@probosque.test` | Finanzas | Paga las ministraciones y consulta la nómina |
 
@@ -58,6 +58,7 @@ docker compose exec backend python manage.py escenario_plantaciones             
 docker compose exec backend python manage.py escenario_plantaciones --ejecutado 100  # se paga completo
 docker compose exec backend python manage.py escenario_plantaciones --ejecutado 55   # sin segunda: reintegro
 docker compose exec backend python manage.py estadisticas_plantaciones               # sumas y conteos
+docker compose exec backend python manage.py datos_ps                                # un expediente en cada etapa
 ```
 
 | Comando | Para qué sirve |
@@ -68,8 +69,8 @@ docker compose exec backend python manage.py estadisticas_plantaciones          
 ### Paso 5. Correr las pruebas
 
 ```bash
-docker compose exec backend python manage.py test     # 199 pruebas del servidor
-cd frontend/probosque-registro && npm test            # 159 pruebas del portal
+docker compose exec backend python manage.py test     # 232 pruebas del servidor
+cd frontend/probosque-registro && npm test            # 176 pruebas del portal
 ```
 
 ### Para apagar
@@ -117,7 +118,7 @@ El portal (`frontend/probosque-registro/src`) tiene una pantalla por tarea:
 | Visitas de campo | La Delegación anota lo que vio en el predio: poligonal, hectáreas aptas, lista de criterios, fotos y desviaciones |
 | Dictamen técnico | Califica los criterios y suma el puntaje de priorización |
 | Dictámenes (jurídico) | Lista de requisitos legales y causales de inelegibilidad |
-| Listados | El Comité prepara el listado con el techo presupuestal y su Capitán lo aprueba; ordena por el puntaje del dictamen técnico y desempata por fecha de registro |
+| Listados | El Comité prepara el listado con el techo presupuestal y su Coordinador lo aprueba; ordena por el puntaje del dictamen técnico y desempata por fecha de registro |
 | Contratos y Formalización | Jurídica genera y valida el contrato con las cláusulas de Plantaciones; el beneficiario lo firma con botón y huella (solo en Plantaciones) |
 | Entrega de planta | Vales de salida con tope según la tabla de las RO |
 | Seguimiento | Informe final y evaluación en campo |
@@ -178,11 +179,7 @@ revisa. El escenario completo también se corre dentro de las pruebas.
 
 | Falta | Por qué |
 |---|---|
-| Reasignar recursos a la lista de espera | Hoy solo se logra reabriendo el listado |
-| Concepto II sin presupuesto ("solo planta") | Falta definirlo con PROBOSQUE; hoy siempre calcula $5,000/ha |
-| Inventario de planta por especie en el vivero | No hay historia de usuario que lo pida |
 | Inicio de sesión real en el servidor | Hoy la cuenta se valida en el navegador y la API no pide sesión; sirve para la demostración, no para uso real |
-| Dar de baja a quien no firma en 10 días hábiles | Solo se anota la firma tardía; la baja no está definida |
 | Peso de cada criterio de priorización | Todos pesan igual hasta que el Comité diga otra cosa |
 
 ## 6. Qué sobra o conviene limpiar

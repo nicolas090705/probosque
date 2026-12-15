@@ -113,10 +113,14 @@ export function conceptoDePlanta(solicitud, nombreConcepto) {
 export const ETIQUETA_VALE ={ VIGENTE: "Vigente", ENTREGADO: "Planta entregada", VENCIDO: "Vencido" };
 export const TONO_VALE = { VIGENTE: "app-etiqueta--alerta", VENCIDO: "app-etiqueta--cerrada" };
 
-export function validarVale({ vivero, especies, cantidad }) {
+export function validarVale({ vivero, especies, existencia, cantidad }, conInventario = false) {
   const errores = {};
-  if (!String(vivero ?? "").trim()) errores.vivero = "Escribe el vivero donde se recoge la planta.";
-  if (!String(especies ?? "").trim()) errores.especies = "Escribe las especies que ampara el vale.";
+  if (conInventario) {
+    if (!existencia) errores.existencia = "Elige la planta del inventario.";
+  } else {
+    if (!String(vivero ?? "").trim()) errores.vivero = "Escribe el vivero donde se recoge la planta.";
+    if (!String(especies ?? "").trim()) errores.especies = "Escribe las especies que ampara el vale.";
+  }
   if (!Number.isInteger(Number(cantidad)) || Number(cantidad) <= 0) errores.cantidad = "Escribe cuántas plantas (número entero mayor que cero).";
   return errores;
 }

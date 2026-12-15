@@ -8,6 +8,7 @@ import { useAlmacen } from "../estado/Almacen";
 import { useSesion } from "../estado/Sesion";
 import { diferenciaSuperficie, nombreSolicitante } from "../utilidades/resultados";
 import { fechaLarga, hoyISO } from "../utilidades/reglas";
+import { SOBREVIVENCIA_MINIMA } from "../utilidades/plantaciones";
 import { planta, validarDiagnostico } from "../utilidades/restauracion";
 import "./Listados.css";
 import "./Contratos.css";
@@ -25,7 +26,9 @@ import "../vistas/DictamenTecnico.css";
 // Con eso el sistema calcula el resultado (factible o no y por qué) y las plantas por hectárea de la RO 10.1 s).
 // Cada técnico solo ve los predios de su delegación (RO 8.1.3).
 export default function DiagnosticoCampo() {
-  const { solicitudes, cargando, leerDiagnosticos } = useAlmacen();
+  const { solicitudes, cargando, leerDiagnosticos, leerVisitas } = useAlmacen();
+  const [visitas, setVisitas] = useState([]); // Plantaciones: citas programadas (necesidad 11)
+  const [citaId, setCitaId] = useState(null); // solicitud cuya visita se está programando
   const { usuario } = useSesion();
   const [diagnosticos, setDiagnosticos] = useState(null); // null = cargando
   const [abiertaId, setAbiertaId] = useState(null);
@@ -34,8 +37,8 @@ export default function DiagnosticoCampo() {
 
   useEffect(() => {
     let vigente = true;
-    leerDiagnosticos()
-      .then((d) => vigente && setDiagnosticos(d))
+    Promise.all([leerDiagnosticos(), leerVisitas()])
+      .then(([d, v]) => vigente && (setDiagnosticos(d), setVisitas(v)))
       .catch((e) => vigente && (setDiagnosticos([]), setError(e.message)));
     return () => {
       vigente = false;
@@ -51,9 +54,10 @@ export default function DiagnosticoCampo() {
   // Restauración y Plantaciones de la delegación: las que esperan visita (en dictamen) y las que ya tienen diagnóstico
   const filas = solicitudes
     .filter((s) => PROGRAMAS_CON_VISITA.includes(s.programa) && s.delegacion === usuario.delegacion)
-    .map((s) => ({ s, diagnostico: diagnosticos.find((d) => d.solicitud === s.id) }))
+    .map((s) => ({ s, diagnostico: diagnosticos.find((d) => d.solicitud === s.id), cita: visitas.find((v) => v.solicitud === s.id) }))
     .filter(({ s, diagnostico }) => s.estado === ESTADOS.EN_DICTAMEN || diagnostico);
   const abierta = filas.find((f) => f.s.id === abiertaId);
+  const porCitar = filas.find((f) => f.s.id === citaId);
   const porVisitar = filas.filter((f) => !f.diagnostico).length;
 
   const guardado = (diagnostico) => {
@@ -86,6 +90,23 @@ export default function DiagnosticoCampo() {
         />
       )}
 
+      {porCitar && (
+        <ProgramarVisita
+          key={porCitar.s.id}
+          solicitud={porCitar.s}
+          cita={porCitar.cita}
+          onCerrar={() => setCitaId(null)}
+          onGuardada={(visita) => {
+            setVisitas((antes) => [...antes.filter((v) => v.solicitud !== visita.solicitud), visita]);
+            setCitaId(null);
+            setAviso(
+              `${porCitar.s.folio}: visita programada para el ${fechaLarga(visita.fecha)} a las ${visita.hora.slice(0, 5)}. ` +
+                (visita.correo_enviado ? "Se avisó por correo a la persona." : "No se pudo enviar el correo; avísale por otro medio.")
+            );
+          }}
+        />
+      )}
+
       {filas.length === 0 ? (
         <p className="app-vacio">
           No hay predios de Restauración ni de Plantaciones por visitar en tu delegación. Aparecen aquí cuando la ventanilla acepta el
@@ -110,7 +131,7 @@ export default function DiagnosticoCampo() {
                 </tr>
               </thead>
               <tbody>
-                {filas.map(({ s, diagnostico }) => (
+                {filas.map(({ s, diagnostico, cita }) => (
                   <tr key={s.id} className={s.id === abiertaId ? "fo-fila--abierta" : undefined}>
                     <td className="li-folio">{s.folio}<small>{nombrePrograma(s.programa)}</small><small>Dictaminar a más tardar el {fechaLarga(s.fechaLimiteDictamen)}</small></td>
                     <td>{nombreSolicitante(s)}<small>{s.respuestas.Nombre_predio} · {s.respuestas.Municipio_predio}</small></td>
@@ -124,17 +145,26 @@ export default function DiagnosticoCampo() {
                           <small>Visita del {fechaLarga(diagnostico.fecha_visita)}</small>
                         </>
                       ) : (
-                        <span className="app-etiqueta">Sin visita</span>
+                        <>
+                          <span className="app-etiqueta">Sin visita</span>
+                          {cita && <small>Programada: {fechaLarga(cita.fecha)}, {cita.hora.slice(0, 5)} · {cita.lugar}</small>}
+                        </>
                       )}
                     </td>
                     <td className="li-numero">
                       <div className="fo-acciones fo-acciones--junto">
                         {diagnostico && <Link className="app-boton" to={`/documento/diagnostico/${s.folio}`}>PDF</Link>}
+                        {!diagnostico && s.programa === "plantaciones" && (
+                          <button type="button" className="app-boton" onClick={() => { setAviso(""); setAbiertaId(null); setCitaId(s.id); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
+                            {cita ? "Reprogramar" : "Programar visita"}
+                          </button>
+                        )}
                         <button
                           type="button"
                           className={`app-boton ${diagnostico ? "" : "app-boton--primario"}`}
                           onClick={() => {
                             setAviso("");
+                            setCitaId(null);
                             setAbiertaId(s.id);
                             window.scrollTo({ top: 0, behavior: "smooth" });
                           }}
@@ -156,6 +186,57 @@ export default function DiagnosticoCampo() {
 
 // HU-2.2-02: programas con visita de campo (los mismos de criterios_de() en Django)
 const PROGRAMAS_CON_VISITA = ["restauracion", "plantaciones"];
+
+// Plantaciones · Cita de la visita técnica (necesidad 11). Django avisa por correo a la persona solicitante.
+function ProgramarVisita({ solicitud, cita, onCerrar, onGuardada }) {
+  const { programarVisita } = useAlmacen();
+  const [datos, setDatos] = useState({
+    fecha: cita?.fecha ?? "", hora: cita?.hora.slice(0, 5) ?? "", lugar: cita?.lugar ?? "", tecnico: cita?.tecnico ?? "",
+  });
+  const [error, setError] = useState("");
+  const [guardando, setGuardando] = useState(false);
+
+  const guardar = async (e) => {
+    e.preventDefault();
+    if (Object.values(datos).some((v) => !v.trim())) {
+      setError("Completa la fecha, la hora, el punto de encuentro y quién hará la visita.");
+      return;
+    }
+    setGuardando(true);
+    setError("");
+    try {
+      onGuardada(await programarVisita(solicitud.id, datos));
+    } catch (e) {
+      setError(e.message);
+      setGuardando(false);
+    }
+  };
+  const campo = (nombre) => ({
+    id: `pv-${nombre}`, value: datos[nombre], onChange: (e) => setDatos({ ...datos, [nombre]: e.target.value }),
+  });
+
+  return (
+    <section className="app-panel co-editor" aria-labelledby="pv-titulo">
+      <h2 id="pv-titulo">Programar la visita · {solicitud.folio}</h2>
+      <p className="co-folio">{nombreSolicitante(solicitud)} · {solicitud.respuestas.Nombre_predio}, {solicitud.respuestas.Municipio_predio}</p>
+      <form onSubmit={guardar} noValidate>
+        <div className="fo-campos">
+          <div className="app-campo"><label htmlFor="pv-fecha">Fecha</label><input type="date" min={hoyISO()} {...campo("fecha")} /></div>
+          <div className="app-campo"><label htmlFor="pv-hora">Hora</label><input type="time" {...campo("hora")} /></div>
+          <div className="app-campo"><label htmlFor="pv-lugar">Punto de encuentro</label><input {...campo("lugar")} /></div>
+          <div className="app-campo"><label htmlFor="pv-tecnico">Personal técnico que irá</label><input {...campo("tecnico")} /></div>
+        </div>
+        {error && <p className="app-aviso app-aviso--alerta" role="alert">{error}</p>}
+        <div className="fo-acciones">
+          <button type="button" className="app-boton" onClick={onCerrar} disabled={guardando}>Cancelar</button>
+          <button type="submit" className="app-boton app-boton--primario" disabled={guardando}>
+            {guardando ? "Guardando..." : "Programar y avisar"}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
 
 const VACIO = {
   fechaVisita: "",
@@ -182,6 +263,7 @@ function FormularioDiagnostico({ solicitud, onCerrar, onGuardado }) {
   const [trazo, setTrazo] = useState(null); // File GeoJSON que arma EditorPoligono
   const archivoPoligono = modoPoligono === "mapa" ? trazo : poligono[0] ?? null;
   const [fotos, setFotos] = useState([]);
+  const [acuerdo, setAcuerdo] = useState([]); // Plantaciones II con menos del 50%: acuerdo del Comité (RO PS 9.4.3)
   const [errores, setErrores] = useState({});
   const [error, setError] = useState("");
   const [guardando, setGuardando] = useState(false);
@@ -227,6 +309,7 @@ function FormularioDiagnostico({ solicitud, onCerrar, onGuardado }) {
 
   const conPreservacion = guia.conceptos.some((c) => c.concepto === "PRESERVACION");
   const esPlantaciones = guia.programa === "plantaciones";
+  const conMantenimiento = guia.conceptos.some((c) => c.concepto === "mantenimiento"); // Plantaciones, concepto II
   const bloqueado = Boolean(guia.bloqueo);
   const estimado = planta(guia, datos, superficies);
 
@@ -246,7 +329,8 @@ function FormularioDiagnostico({ solicitud, onCerrar, onGuardado }) {
     try {
       const diagnostico = await registrarDiagnostico(solicitud.id, {
         ...datos,
-        sobrevivencia: conPreservacion ? datos.sobrevivencia : "",
+        sobrevivencia: conPreservacion || conMantenimiento ? datos.sobrevivencia : "",
+        acuerdoSobrevivencia: acuerdo[0] ?? null,
         respuestas,
         superficies,
         archivoPoligono,
@@ -380,6 +464,26 @@ function FormularioDiagnostico({ solicitud, onCerrar, onGuardado }) {
                   {guia.sobrevivencia_minima.CALIDA}% en cálida (RO 8.1.1.1 d).
                 </small>
                 <Error de="sobrevivencia" />
+              </div>
+            )}
+            {conMantenimiento && (
+              <div className="app-campo">
+                <label htmlFor="dc-sobrevivencia">Sobrevivencia de la plantación (%)</label>
+                <input type="number" min="0" max="100" step="0.01" {...campo("sobrevivencia")} />
+                <small className="dt-ayuda">
+                  Mínimo {SOBREVIVENCIA_MINIMA}%. Se repone solo la planta muerta, hasta 50% (RO 7.2, concepto II).
+                </small>
+                <Error de="sobrevivencia" />
+              </div>
+            )}
+            {conMantenimiento && datos.sobrevivencia !== "" && Number(datos.sobrevivencia) < SOBREVIVENCIA_MINIMA && (
+              <div className="app-campo fo-ancho">
+                <label htmlFor="dc-acuerdo">
+                  Acuerdo del Comité (PDF) · solo si la baja no fue culpa de la persona (RO 9.4.3)
+                </label>
+                <ZonaArchivo id="dc-acuerdo" archivos={acuerdo} accept=".pdf" onCambiar={setAcuerdo}
+                  texto={existente?.acuerdo_sobrevivencia ? "Ya hay un acuerdo adjunto; puedes cambiarlo" : undefined} />
+                <small className="dt-ayuda">Sin el acuerdo el resultado de campo es "no factible".</small>
               </div>
             )}
           </div>

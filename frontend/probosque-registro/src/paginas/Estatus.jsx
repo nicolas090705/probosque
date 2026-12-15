@@ -375,6 +375,7 @@ export default function Estatus() {
                 <Pendiente>Los datos bancarios de {solicitud.folio} se capturan con la cuenta de esa solicitud.</Pendiente>
               ) : (
                 <DatosBancarios
+                  conClabe={solicitud.programa === "plantaciones"}
                   mancomunada={solicitud.programa === "manejo-forestal" && solicitud.tipoPersona === "Núcleo Agrario"}
                 />
               ))}

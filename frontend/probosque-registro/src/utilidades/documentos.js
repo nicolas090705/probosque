@@ -247,7 +247,7 @@ export function contratoDe({ solicitud, convocatoria, resultado, contrato, conVa
     (c) => `Modalidad ${c.numero} · ${c.modalidad}: ${moneda(c.monto)}`
   );
   const ministraciones =
-    calculo && calculo.total === monto && calculo.primera != null
+    monto > 0 && calculo && calculo.total === monto && calculo.primera != null
       ? [
           ["Primera ministración", `${moneda(calculo.primera)}, posterior a la firma de este contrato`],
           [

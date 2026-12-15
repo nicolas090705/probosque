@@ -7,6 +7,12 @@ export const PROGRAMA_PS = "plantaciones";
 // RO 7.2, criterio general 10 y 8.1.9 c) inciso c): con menos del 70% ejecutado no hay ajuste, procede el reintegro
 export const MINIMO_EJECUCION = 70;
 
+// RO 7.2, concepto II: sobrevivencia mínima; por debajo hace falta el acuerdo del Comité (RO 9.4.3)
+export const SOBREVIVENCIA_MINIMA = 50;
+
+// RO 7.2, concepto II: sin disponibilidad presupuestal "únicamente se apoyará con donación de planta"
+export const puedeSerSoloPlanta = (solicitud) => solicitud?.programa === PROGRAMA_PS && solicitud.concepto === "mantenimiento";
+
 const redondear = (monto) => Math.round(monto * 100) / 100;
 
 // Campos del FO-PB-501A con las hectáreas por tipo de plantación (concepto I) y por año (concepto II)
@@ -32,12 +38,12 @@ export function validarDesglose(respuestas) {
 }
 
 // HU-3.3-01 · Planta que todavía puede ampararse con vales. solicitud.planta lo calcula Django con la tabla
-// "Apoyos por hectárea" (RO 7.2); un vale vencido no cuenta porque esa planta no salió del vivero.
+// "Apoyos por hectárea" (RO 7.2). Un vale vencido también cuenta: a los 30 días se pierde esa planta (RO 8.1.7).
 // null si la solicitud no es de Plantaciones o es anterior a la regla.
 export function plantaDisponible(solicitud, vales = []) {
   const planta = solicitud?.planta;
   if (!planta) return null;
-  const amparadas = vales.filter((v) => v.estado !== "VENCIDO").reduce((total, v) => total + Number(v.cantidad), 0);
+  const amparadas = vales.reduce((total, v) => total + Number(v.cantidad), 0);
   return { ...planta, amparadas, disponibles: Math.max(0, planta.maximo - amparadas) };
 }
 
@@ -71,7 +77,7 @@ export function segundaMinistracion(total, porcentaje, pagado = redondear(total 
 }
 
 // HU-3.2-01 · Campos propios de la verificación final de Plantaciones. Devuelve { campo: mensaje }.
-export function validarVerificacion({ modalidad, resultado, porcentajeEjecutado, plantaDistribuida }) {
+export function validarVerificacion({ modalidad, resultado, porcentajeEjecutado, plantaDistribuida, observaciones }) {
   const errores = {};
   const porcentaje = Number(porcentajeEjecutado);
   if (modalidad && modalidad !== "CAMPO") errores.modalidad = "La verificación final de Plantaciones se hace en campo.";
@@ -86,6 +92,9 @@ export function validarVerificacion({ modalidad, resultado, porcentajeEjecutado,
   if (!Object.keys(errores).length && resultado === "CUMPLE") {
     const esperado = resultadoVerificacion(porcentaje, plantaDistribuida === "true");
     if (!esperado.cumple) errores.resultado = `${esperado.motivo} El resultado es "No cumple".`;
+    else if (porcentaje < 100 && !String(observaciones ?? "").trim()) {
+      errores.observaciones = "Escribe la justificación de la persona: sin ella no se acepta el ajuste (RO 7.2, criterio general 10).";
+    }
   }
   return errores;
 }

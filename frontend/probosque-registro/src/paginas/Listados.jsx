@@ -12,6 +12,7 @@ import {
   puntajeDe,
   RESULTADO,
 } from "../utilidades/listados";
+import { puedeSerSoloPlanta } from "../utilidades/plantaciones";
 import { apoyoDe, fechaLarga, pesos } from "../utilidades/reglas";
 import "./Listados.css";
 
@@ -109,6 +110,9 @@ export default function Listados() {
   // cambiar; en los demás programas todavía lo captura la Instancia Ejecutora.
   const preliminar = ordenPrioridad(delPrograma.filter((s) => s.estado === ESTADOS.JURIDICO_FAVORABLE)).map((s) => {
     const apoyo = apoyoDe(s);
+    // Plantaciones, concepto II: el Comité puede apoyarla solo con planta si no hay recurso (monto "0" en el borrador)
+    const opcionSoloPlanta = puedeSerSoloPlanta(s);
+    const soloPlanta = opcionSoloPlanta && String(listado.montos[s.id] ?? "") === "0";
     return {
       id: s.id,
       folio: s.folio,
@@ -121,7 +125,9 @@ export default function Listados() {
       // el Comité los consulta y un predio de una dependencia pública queda al final (8.1.2 m).
       preferencias: s.programa === "restauracion" ? s.desglosePuntaje : [],
       montoCalculado: Boolean(apoyo),
-      monto: apoyo ? apoyo.total : listado.montos[s.id] ?? "",
+      opcionSoloPlanta,
+      soloPlanta,
+      monto: soloPlanta ? 0 : apoyo ? apoyo.total : listado.montos[s.id] ?? "",
     };
   });
 
@@ -365,6 +371,16 @@ export default function Listados() {
                             {Number(f.monto) > 0 ? pesos(Number(f.monto)) : "Solo planta"}
                             {f.montoCalculado && convocatoria?.programa !== "guardabosques" && (
                               <small className="li-concuerda">Concuerda con las RO y el dictamen</small>
+                            )}
+                            {!aprobado && f.opcionSoloPlanta && (
+                              <label className="li-solo-planta">
+                                <input
+                                  type="checkbox"
+                                  checked={f.soloPlanta}
+                                  onChange={(e) => cambiar({ montos: { ...listado.montos, [f.id]: e.target.checked ? "0" : "" } })}
+                                />
+                                Sin recurso: solo planta (RO 7.2 II)
+                              </label>
                             )}
                           </>
                         ) : (

@@ -24,9 +24,9 @@ describe("validarDesglose (RO PS 7.2)", () => {
 describe("plantaDisponible (HU-3.3-01)", () => {
   const solicitud = { planta: { minimo: 2200, maximo: 2200, detalle: [] } };
 
-  it("descuenta los vales vigentes y entregados, no los vencidos", () => {
+  it("descuenta todos los vales: la planta de uno vencido se pierde (RO PS 8.1.7)", () => {
     const vales = [{ estado: "ENTREGADO", cantidad: 1000 }, { estado: "VENCIDO", cantidad: 700 }, { estado: "VIGENTE", cantidad: 200 }];
-    expect(plantaDisponible(solicitud, vales)).toMatchObject({ amparadas: 1200, disponibles: 1000 });
+    expect(plantaDisponible(solicitud, vales)).toMatchObject({ amparadas: 1900, disponibles: 300 });
   });
 
   it("es null cuando la solicitud no trae el cálculo de planta", () => {
@@ -54,8 +54,10 @@ describe("verificación final en campo (RO PS 7.2, criterios generales 9 y 10)",
   });
 
   it("no deja marcar cumple con menos de 70% ni con la planta concentrada", () => {
-    const base = { modalidad: "CAMPO", resultado: "CUMPLE", porcentajeEjecutado: "85", plantaDistribuida: "true" };
+    const base = { modalidad: "CAMPO", resultado: "CUMPLE", porcentajeEjecutado: "85", plantaDistribuida: "true", observaciones: "Sequía" };
     expect(validarVerificacion(base)).toEqual({});
+    expect(validarVerificacion({ ...base, observaciones: " " }).observaciones).toContain("justificación");
+    expect(validarVerificacion({ ...base, observaciones: "", porcentajeEjecutado: "100" })).toEqual({});
     expect(validarVerificacion({ ...base, porcentajeEjecutado: "60" }).resultado).toContain("reintegro");
     expect(validarVerificacion({ ...base, plantaDistribuida: "false" }).resultado).toContain("concentró");
     expect(validarVerificacion({ ...base, resultado: "NO_CUMPLE", porcentajeEjecutado: "60" })).toEqual({});

@@ -6,6 +6,7 @@ from decimal import Decimal
 from django.contrib.gis.geos import MultiPolygon, Polygon
 from django.core import mail
 from django.core.exceptions import ValidationError
+from django.test import TestCase
 from django.utils import timezone
 
 from aprobacion.models import CuentaBancaria, Dictamen, Sustitucion, ZonaEspecial, siguiente_en_espera_ps
@@ -242,3 +243,20 @@ class PrelacionTests(BaseFinanzas):
         with self.assertRaisesMessage(ValidationError, f'sigue {segunda.folio}'):
             Sustitucion(**datos, entra=tercera, monto=Decimal(10_000)).clean()
         Sustitucion(**datos, entra=segunda, monto=Decimal(20_000)).clean()
+
+
+class DatosPsTests(TestCase):
+    """datos_ps deja un expediente en cada etapa y --borrar quita solo los suyos."""
+
+    def test_crea_por_etapa_no_repite_y_borra_solo_lo_suyo(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from aprobacion.management.commands.datos_ps import EXPEDIENTES
+        call_command('escenario_plantaciones', stdout=StringIO())  # un expediente ajeno que debe quedarse
+        ajeno = Solicitud.objects.get()
+        call_command('datos_ps', stdout=StringIO())
+        call_command('datos_ps', stdout=StringIO())
+        self.assertEqual(Solicitud.objects.count(), 1 + len(EXPEDIENTES))
+        call_command('datos_ps', borrar=True, stdout=StringIO())
+        self.assertEqual(list(Solicitud.objects.all()), [ajeno])
+        self.assertTrue(ajeno.ministraciones.exists())

@@ -56,6 +56,12 @@ export function validarDiagnostico({ datos, superficies, respuestas, guia, hoy, 
     else if (sobrevivencia < 0 || sobrevivencia > 100) errores.sobrevivencia = "Es un porcentaje entre 0 y 100.";
   }
 
+  if ((guia?.conceptos ?? []).some((c) => c.concepto === "mantenimiento")) {
+    const sobrevivencia = numero(datos.sobrevivencia);
+    if (sobrevivencia === null) errores.sobrevivencia = "Mantenimiento: captura la sobrevivencia; de ella depende la planta que se repone (RO 7.2).";
+    else if (sobrevivencia < 0 || sobrevivencia > 100) errores.sobrevivencia = "Es un porcentaje entre 0 y 100.";
+  }
+
   for (const c of guia?.conceptos ?? []) {
     const ha = numero(superficies?.[c.concepto]);
     if (ha === null) errores[`ha-${c.concepto}`] = "Escribe las hectáreas aptas (0 si ninguna).";

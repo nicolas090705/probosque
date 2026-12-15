@@ -31,6 +31,7 @@ export const CAUSAS_REINTEGRO = {
   PAGO_DE_MAS: "Pago distinto al asignado (depositado de más)",
   CAMBIO_USO_SUELO: "Cambio de uso de suelo no reportado",
   DESISTIMIENTO: "Desistimiento después de recibir el apoyo",
+  PLANTA_SIN_PLANTAR: "Planta entregada que no se estableció (RO PS 8.1.9 c)",
   OTRA: "Otra que determine la instancia normativa",
 };
 
@@ -65,7 +66,12 @@ export function validarSoporte({ tipo, archivo }) {
 }
 
 // HU-4.1-03 · ministracion: { monto, turnadaEl } · tieneCuenta: la persona capturó su CLABE
-export function validarPago({ formaPago, importe, referencia, pagadaEl, comprobante }, ministracion, { hoy, tieneCuenta }) {
+// programa: en Plantaciones el cheque lleva causa justificada y visto bueno (RO PS 7.1)
+export function validarPago(
+  { formaPago, importe, referencia, pagadaEl, comprobante, justificacionCheque, vistoBuenoCheque },
+  ministracion,
+  { hoy, tieneCuenta, programa }
+) {
   const errores = {};
   if (!formaPago) errores.formaPago = "Elige si se pagó con cheque o por transferencia.";
   else if (formaPago === "TRANSFERENCIA" && !tieneCuenta) errores.formaPago = "La persona no tiene datos bancarios: no se puede depositar.";
@@ -79,16 +85,24 @@ export function validarPago({ formaPago, importe, referencia, pagadaEl, comproba
   }
   if (!comprobante) errores.comprobante = "Adjunta la copia del cheque o el comprobante del depósito (PDF).";
   else if (extension(comprobante) !== "pdf") errores.comprobante = "El comprobante debe ser un PDF.";
+  if (formaPago === "CHEQUE" && programa === "plantaciones") {
+    if (!String(justificacionCheque ?? "").trim()) errores.justificacionCheque = "Escribe la causa que justifica el cheque.";
+    if (!vistoBuenoCheque || extension(vistoBuenoCheque) !== "pdf") errores.vistoBuenoCheque = "Adjunta el visto bueno en PDF.";
+  }
   return errores;
 }
 
-// HU-4.2-01 · pagado: lo que ya recibió la persona (tope del reintegro)
-export function validarReintegro({ causa, motivo, importe, banco, clabe, titular, bloqueo, determinacion, soportes = [] }, pagado) {
+// HU-4.2-01 · pagado: lo que ya recibió la persona (tope del reintegro). Planta sin plantar: piezas y precio,
+// sin tope por lo pagado (RO PS 8.1.9 c, inciso d)
+export function validarReintegro({ causa, motivo, importe, plantas, precioPlanta, banco, clabe, titular, bloqueo, determinacion, soportes = [] }, pagado) {
   const errores = {};
   if (!causa) errores.causa = "Elige la causa del reintegro.";
   if (!String(motivo ?? "").trim()) errores.motivo = "Explica el motivo del reintegro.";
   const monto = Number(importe);
-  if (!importe || Number.isNaN(monto) || monto <= 0) errores.importe = "El importe debe ser mayor que cero.";
+  if (causa === "PLANTA_SIN_PLANTAR") {
+    if (!Number.isInteger(Number(plantas)) || !(Number(plantas) > 0)) errores.plantas = "Escribe cuántas plantas no se establecieron.";
+    if (!(Number(precioPlanta) > 0)) errores.precioPlanta = "Escribe el precio oficial por planta.";
+  } else if (!importe || Number.isNaN(monto) || monto <= 0) errores.importe = "El importe debe ser mayor que cero.";
   else if (monto > pagado) errores.importe = "El importe no puede ser mayor que lo pagado.";
   if (!String(banco ?? "").trim()) errores.banco = "Escribe el banco de la cuenta de PROBOSQUE.";
   if (!validarClabe(String(clabe ?? "").trim())) errores.clabe = "La CLABE debe tener 18 dígitos y un dígito de control válido.";
