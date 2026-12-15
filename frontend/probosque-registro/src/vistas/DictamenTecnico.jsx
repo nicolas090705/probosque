@@ -103,6 +103,7 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
   const conPuntos = tablas.map((t, i) => [t, puntosPorTabla[i]]).filter(([t]) => t.tipo !== "obligatoria");
   const puntaje = conPuntos.length ? conPuntos.reduce((a, [, p]) => a + p, 0) / conPuntos.length : null;
   // Restauración y Plantaciones: el dictamen parte del Diagnóstico Técnico de la visita de campo
+  const esPs = evaluacion?.programa === "plantaciones"; // su puntaje sí ordena el listado
   const esRhf = ["restauracion", "plantaciones"].includes(evaluacion?.programa);
   const incumplidos = obligatoriosIncumplidos(tablas, respuestas);
 
@@ -377,8 +378,12 @@ export default function DictamenTecnico({ solicitudes = [], emitidos = [], carga
                   ))}
 
                   <p className="dt-total" aria-live="polite">
-                    {esRhf ? "Criterios de preferencia" : "Puntaje"}: <strong>{puntaje === null ? "—" : puntaje.toFixed(2)}</strong>
-                    {esRhf ? "% cumplidos (el Comité los consulta; el listado va por fecha de registro, RO 8.1.2 n)" : " de 100"}
+                    {esRhf && !esPs ? "Criterios de preferencia" : "Puntaje"}: <strong>{puntaje === null ? "—" : puntaje.toFixed(2)}</strong>
+                    {esPs
+                      ? " de 100: ordena el listado del Comité (RO PS 8.1.2)"
+                      : esRhf
+                        ? "% cumplidos (el Comité los consulta; el listado va por fecha de registro, RO 8.1.2 n)"
+                        : " de 100"}
                     {!esRhf && tablas.length > 1 && " (promedio de las tablas)"}
                     {sinContestar > 0 && <span> · faltan {sinContestar} criterio(s) por contestar</span>}
                   </p>
