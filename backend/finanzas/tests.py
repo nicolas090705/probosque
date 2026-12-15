@@ -158,7 +158,7 @@ class MinistracionesSetentaTreintaTests(BaseFinanzas):
         self.assertEqual(esquemas[0]['montos'], ['17885.00', '7665.00'])  # 70% y 30% de 25,550
         primera, segunda = [m['id'] for m in self.asignar('70-30').data]
         self.assertEqual(self.preparar(primera).status_code, 200)  # sin reportes: la regla es solo de Guardabosques
-        self.assertEqual(self.pagar(primera, forma_pago='CHEQUE', referencia='0001234').status_code, 200)
+        self.assertEqual(self.pagar(primera).status_code, 200)
         r = self.preparar(segunda)
         self.assertIn('evaluación final', str(r.data))
         Reporte.objects.create(solicitud=self.solicitud, tipo='FINAL', actividades='Listo', archivo=pdf())

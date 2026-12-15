@@ -33,7 +33,7 @@ class MinistracionSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'solicitud', 'folio', 'folio_proyecto', 'numero', 'de_total', 'esquema', 'monto', 'estado',
             'estado_texto', 'asignada_el', 'turnada_el', 'forma_pago', 'forma_pago_texto', 'importe', 'referencia',
-            'pagada_el', 'comprobante', 'notificada_el', 'soportes', 'pendientes',
+            'pagada_el', 'comprobante', 'notificada_el', 'soportes', 'pendientes', 'justificacion_cheque', 'visto_bueno_cheque',
         ]
 
     def get_pendientes(self, ministracion):
@@ -59,6 +59,8 @@ class RegistrarPagoSerializer(serializers.Serializer):
     referencia = serializers.CharField(help_text='Número de cheque o clave de rastreo de la transferencia.')
     pagada_el = serializers.DateField()
     comprobante = serializers.FileField(help_text='Copia del cheque o comprobante del depósito (PDF).')
+    justificacion_cheque = serializers.CharField(required=False, allow_blank=True, help_text='Plantaciones, solo con cheque.')
+    visto_bueno_cheque = serializers.FileField(required=False, help_text='Plantaciones, solo con cheque (PDF).')
 
 
 class ReintegroSerializer(serializers.ModelSerializer):
@@ -78,6 +80,7 @@ class ReintegroSerializer(serializers.ModelSerializer):
         model = Reintegro
         fields = [
             'id', 'solicitud', 'folio', 'folio_proyecto', 'causa', 'causa_texto', 'motivo', 'importe',
+            'plantas_no_establecidas', 'precio_planta',
             'banco', 'clabe', 'titular', 'notificado_el', 'bloqueo', 'determinacion', 'soportes',
             # Devolución y salida del Listado de Personas Beneficiarias Incumplidas
             'situacion', 'devuelto_el', 'comprobante_devolucion', 'exclusion_solicitada_el', 'escrito_exclusion',
@@ -110,7 +113,10 @@ class RegistrarReintegroSerializer(serializers.Serializer):
     solicitud = serializers.IntegerField()
     causa = serializers.ChoiceField(choices=Reintegro.Causa.choices)
     motivo = serializers.CharField()
-    importe = serializers.DecimalField(max_digits=12, decimal_places=2)
+    importe = serializers.DecimalField(max_digits=12, decimal_places=2, required=False,
+                                       help_text='No se manda en PLANTA_SIN_PLANTAR: se calcula piezas × precio.')
+    plantas_no_establecidas = serializers.IntegerField(required=False, min_value=0)
+    precio_planta = serializers.DecimalField(max_digits=8, decimal_places=2, required=False)
     banco = serializers.CharField()
     clabe = serializers.CharField()
     titular = serializers.CharField()

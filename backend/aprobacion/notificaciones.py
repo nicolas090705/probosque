@@ -33,6 +33,27 @@ def avisar_faltantes(solicitud, faltantes):
         return False
 
 
+def avisar_visita(visita):
+    """Plantaciones · Avisa a la persona solicitante la fecha de la visita técnica (necesidad 11; RO PS 8.1.7).
+    Regresa True si se envió; si el correo falla, la cita ya quedó guardada y se avisa por otro medio."""
+    s = visita.solicitud
+    asunto = f'PROBOSQUE · Solicitud {s.folio}: visita técnica a su predio'
+    mensaje = (
+        f'Estimada persona solicitante ({s.nombres} {s.primer_apellido}):\n\n'
+        f'La Delegación Regional Forestal {s.delegacion} visitará su predio el {visita.fecha:%d/%m/%Y} a las '
+        f'{visita.hora:%H:%M}. Punto de encuentro: {visita.lugar}. Le atenderá: {visita.tecnico}.\n\n'
+        f'Su presencia es necesaria para delimitar el polígono y medir la superficie (RO 8.1.7). Si no puede acudir, '
+        f'comuníquese con su Delegación para cambiar la fecha.\n\n'
+        f'Este correo se generó automáticamente; no lo responda.'
+    )
+    try:
+        send_mail(asunto, mensaje, settings.DEFAULT_FROM_EMAIL, [s.correo])
+        return True
+    except Exception:
+        logger.exception('No se pudo enviar el aviso de visita de %s', s.folio)
+        return False
+
+
 def avisar_no_factible(solicitud, motivo):
     """HU-2.6-01 · Avisa a la persona solicitante que su solicitud no resultó factible y por qué (RO PS 10.1 e:
     se le notifica el resultado de la evaluación). Regresa True si se envió; si el correo falla, el dictamen ya

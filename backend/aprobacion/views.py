@@ -16,6 +16,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from registro.apoyos import SOBREVIVENCIA_MINIMA_PS
 from registro.models import Convocatoria, Solicitud, folios_de_proyecto
 from registro.serializers import SolicitudSerializer
 from registro.views import aplicar_regla
@@ -23,17 +24,17 @@ from registro.views import aplicar_regla
 from . import criterios_mfs, criterios_ps, criterios_rhf, priorizacion
 from .models import (
     Contrato, CuentaBancaria, DiagnosticoTecnico, Dictamen, FirmaContrato, Formalizacion, Listado, Priorizacion,
-    Sustitucion, criterios_de, dictamenes_requeridos, en_area_elegible, es_ps, es_rhf, fecha_envio_contrato, hectareas,
+    Sustitucion, VisitaProgramada, criterios_de, dictamenes_requeridos, en_area_elegible, es_ps, es_rhf, fecha_envio_contrato, hectareas,
     hectareas_pedidas, motivo_ptrfi, motivo_sin_diagnostico, nombre_concepto, registrar_diagnostico,
     sobreposiciones_de, zonas_de,
 )
-from .notificaciones import avisar_alta_beneficiario, avisar_faltantes, avisar_no_factible, enviar_contrato
+from .notificaciones import avisar_alta_beneficiario, avisar_faltantes, avisar_no_factible, avisar_visita, enviar_contrato
 from .serializers import (
     AprobarListadoSerializer, BorradorListadoSerializer, ContratoSerializer, CuentaBancariaSerializer,
     ContratoFirmadoSerializer, DiagnosticoTecnicoSerializer, FirmaContratoSerializer, FirmarContratoSerializer, RegistrarDiagnosticoSerializer,
     DatosBancariosSerializer, DictamenSerializer, FormalizacionSerializer, RegistrarFormalizacionSerializer,
     EnvioContratoSerializer, EvaluarPrioridadSerializer, FaltantesSerializer, GenerarContratoSerializer, ImportarListadoSerializer,
-    ListadoSerializer, ReabrirListadoSerializer, SustitucionSerializer, ValidarContratoSerializer,
+    ListadoSerializer, ReabrirListadoSerializer, SustitucionSerializer, ValidarContratoSerializer, VisitaProgramadaSerializer,
 )
 
 logger = logging.getLogger(__name__)
@@ -386,10 +387,45 @@ class DiagnosticoViewSet(viewsets.ViewSet):
                 for tope, minimos, maximo in criterios_rhf.PLANTAS_POR_HECTAREA
             ],
             'sobrevivencia_minima': criterios_rhf.SOBREVIVENCIA_MINIMA,
+            'sobrevivencia_minima_ps': SOBREVIVENCIA_MINIMA_PS,  # concepto II de Plantaciones (RO PS 7.2)
             # RO PS 7.2, criterio general 2: máximo de polígonos de la poligonal (None = sin límite)
             'maximo_poligonos': (criterios_ps.maximo_de_poligonos(sum(pedidas.values(), 0), solicitud.tipo_persona)
                                  if plantaciones and pedidas else None),
         })
+
+    @extend_schema(responses=VisitaProgramadaSerializer(many=True))
+    @action(detail=False, methods=['get'])
+    def visitas(self, request):
+        """Agenda de visitas de Plantaciones (necesidad 11)."""
+        return Response(VisitaProgramadaSerializer(VisitaProgramada.objects.all(), many=True).data)
+
+    @extend_schema(request=VisitaProgramadaSerializer, responses=VisitaProgramadaSerializer)
+    @action(detail=False, methods=['post'])
+    def programar(self, request):
+        """Programa o reprograma la visita y avisa por correo a la persona solicitante."""
+        datos = VisitaProgramadaSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        d = datos.validated_data
+        visita = VisitaProgramada.objects.filter(solicitud=d['solicitud']).first()
+        nueva = visita is None
+        visita = visita or VisitaProgramada()
+        for campo, valor in d.items():
+            setattr(visita, campo, valor)
+        visita.programada_el = timezone.localdate()
+        try:
+            visita.clean()
+        except DjangoValidationError as error:
+            raise ValidationError(getattr(error, 'message_dict', {'non_field_errors': error.messages}))
+        with transaction.atomic():
+            visita.save()
+            visita.solicitud.anotar(
+                f'La Delegación Regional {"programó" if nueva else "reprogramó"} la visita técnica al predio para el '
+                f'{visita.fecha:%d/%m/%Y} a las {visita.hora:%H:%M}. Punto de encuentro: {visita.lugar}.',
+                evento='VISITA_PROGRAMADA',
+            )
+        respuesta = VisitaProgramadaSerializer(visita).data
+        respuesta['correo_enviado'] = avisar_visita(visita)
+        return Response(respuesta)
 
     @extend_schema(request={'multipart/form-data': RegistrarDiagnosticoSerializer}, responses=DiagnosticoTecnicoSerializer)
     @action(detail=False, methods=['post'])

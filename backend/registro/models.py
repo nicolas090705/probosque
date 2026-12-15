@@ -13,7 +13,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from .apoyos import (
-    PROGRAMA_MFS, PROGRAMA_PEG, PROGRAMA_PS, PROGRAMA_RHF, calcular_apoyo_mfs, calcular_apoyo_peg, calcular_apoyo_ps,
+    PROGRAMA_MFS, PROGRAMA_PEG, PROGRAMA_PS, PS_MANTENIMIENTO, PROGRAMA_RHF, calcular_apoyo_mfs, calcular_apoyo_peg, calcular_apoyo_ps,
     calcular_apoyo_rhf, datos_ps_verificados, hectareas_rhf_del_formulario, plantas_ps, validar_formulario_ps,
     validar_formulario_rhf,
 )
@@ -264,7 +264,7 @@ class Solicitud(models.Model):
             if clave == PROGRAMA_RHF:
                 return calcular_apoyo_rhf(self.hectareas_rhf())
             if clave == PROGRAMA_PS:
-                return calcular_apoyo_ps(self.datos_ps())
+                return calcular_apoyo_ps(self.datos_ps(), solo_planta=self.solo_planta)
             if clave == PROGRAMA_PEG:
                 return calcular_apoyo_peg(self.datos_programa or {})
         except ValueError:
@@ -289,7 +289,16 @@ class Solicitud(models.Model):
         diagnostico = getattr(self, 'diagnostico', None)  # relación 1 a 1 que vive en la app aprobacion
         if diagnostico is None:
             return datos
-        return datos_ps_verificados(datos, diagnostico.superficie_verificada())
+        datos = datos_ps_verificados(datos, diagnostico.superficie_verificada())
+        if diagnostico.sobrevivencia is not None:  # concepto II: la reposición depende de la planta que sigue viva
+            datos = {**datos, 'sobrevivencia': float(diagnostico.sobrevivencia)}
+        return datos
+
+    @property
+    def solo_planta(self):
+        """Plantaciones: el Comité la aprobó sin recurso económico (concepto III, o II sin presupuesto, RO 7.2):
+        recibe planta y acompañamiento, sin ministraciones."""
+        return self.convocatoria.programa.clave == PROGRAMA_PS and self.monto_aprobado == 0
 
     def hectareas_rhf(self):
         """RHF: hectáreas por concepto. Si la Delegación ya hizo la visita de campo (HU-2.2-01), cuentan las
@@ -362,7 +371,10 @@ class Solicitud(models.Model):
             raise ValidationError(f'{self.folio}: el monto aprobado no puede ser negativo.')
         # En MFS, RHF y Plantaciones el monto lo fijan las RO (num. 7.2): el Comité no puede aprobar otro
         calculado = self.apoyo
-        if calculado is not None and Decimal(str(calculado['total'])) != Decimal(monto):
+        # RO PS 7.2 II: sin disponibilidad presupuestal el Mantenimiento se apoya solo con planta ($0)
+        solo_planta = (self.convocatoria.programa.clave == PROGRAMA_PS and Decimal(monto) == 0
+                       and (self.datos_programa or {}).get('concepto') == PS_MANTENIMIENTO)
+        if not solo_planta and calculado is not None and Decimal(str(calculado['total'])) != Decimal(monto):
             raise ValidationError(
                 f'{self.folio}: el monto debe ser ${calculado["total"]:,.2f}, el que fijan las Reglas de Operación.'
             )
@@ -373,7 +385,9 @@ class Solicitud(models.Model):
         self.cambiar_estado(
             self.Estado.BENEFICIARIO,
             f'El Comité aprobó la solicitud en el listado definitivo con el folio de proyecto {folio_proyecto} '
-            f'y un apoyo de ${monto:,.2f}. Ya es persona beneficiaria del programa.',
+            + ('y solo con planta y acompañamiento técnico, sin recurso económico (RO PS 7.2)'
+               if self.solo_planta else f'y un apoyo de ${monto:,.2f}')
+            + '. Ya es persona beneficiaria del programa.',
         )
 
     def quitar_del_listado(self):

@@ -192,11 +192,14 @@ class Command(EscenarioRestauracion):
         self.regla('la fecha límite no pasa del último día hábil de septiembre', formalizar(tope + timedelta(days=15)))
         self.paso(f'Comité formaliza el contrato (obligaciones hasta el {tope:%d/%m/%Y})', formalizar(tope))
 
-        # 9. Vale y entrega de planta: no ampara más que la tabla "Apoyos por hectárea" (HU-3.3-01, RO PS 7.2)
+        # 9. Vale y entrega de planta: sale del inventario del vivero y no ampara más que la tabla "Apoyos por
+        #    hectárea" (HU-3.3-01, RO PS 7.2)
+        existencia = self.paso('Vivero registra la planta que tiene', api.post('/api/existencias-planta/', {
+            'vivero': 'Vivero Metepec (escenario)', 'especie': 'Pinus greggii', 'cantidad': planta['maximo'] + 1}, format='json'))
+
         def vale(cantidad):
             return api.post('/api/vales-planta/', {
-                'solicitud': sid, 'vivero': 'Vivero Metepec', 'especies': 'Pinus patula y Pinus ayacahuite',
-                'cantidad': cantidad}, format='multipart')
+                'solicitud': sid, 'existencia': existencia['id'], 'cantidad': cantidad}, format='multipart')
         self.regla(f"el vale no ampara más de {planta['maximo']:,} plantas", vale(planta['maximo'] + 1))
         emitido = self.paso(f"Vivero emite el vale por {planta['maximo']:,} plantas", vale(planta['maximo']))
         self.paso('Vivero entrega la planta', api.post(
@@ -218,7 +221,8 @@ class Command(EscenarioRestauracion):
             'solicitud': sid, 'modalidad': 'CAMPO', 'obligacion': 'FINAL', 'fecha': hoy.isoformat(),
             'resultado': 'CUMPLE' if cumple else 'NO_CUMPLE', 'porcentaje_ejecutado': str(ejecutado),
             'planta_distribuida': 'true', 'formato': pdf('FO-PB-509-A.pdf'),
-            'observaciones': '' if cumple else f'Solo se plantó el {float(ejecutado):g}% de la superficie.',
+            'observaciones': '' if ejecutado == 100 else (
+                f'Se plantó el {float(ejecutado):g}% de la superficie: la sequía retrasó los trabajos.'),
         }, format='multipart'))
 
         # 12. Segunda ministración: el 30% o la parte proporcional; con menos del 70% procede el reintegro (RO PS 8.1.9 c)

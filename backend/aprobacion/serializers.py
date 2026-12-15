@@ -4,11 +4,12 @@ from decimal import Decimal, InvalidOperation
 from rest_framework import serializers
 
 from registro.apoyos import CONCEPTOS_PS
+from registro.models import Solicitud
 from registro.serializers import ReglasDelModeloMixin
 
 from .models import (
     Concepto, Contrato, CuentaBancaria, DiagnosticoTecnico, Dictamen, EvidenciaDiagnostico, FirmaContrato, Formalizacion,
-    Listado, SuperficieConcepto, Sustitucion, ZonaClimatica, nombre_concepto,
+    Listado, SuperficieConcepto, Sustitucion, VisitaProgramada, ZonaClimatica, nombre_concepto,
 )
 
 
@@ -201,7 +202,7 @@ class DiagnosticoTecnicoSerializer(serializers.ModelSerializer):
             'solicitud', 'folio', 'fecha_visita', 'tecnico', 'zona_climatica', 'tipo_vegetacion', 'cobertura_arborea',
             'sobrevivencia', 'archivo_poligono', 'superficie_poligono', 'respuestas', 'observaciones', 'resultado',
             'motivos', 'registrado_el', 'superficies', 'evidencias', 'superficie_verificada', 'plantas',
-            'desviaciones', 'poligono', 'poligono_declarado', 'coincidencia',
+            'desviaciones', 'poligono', 'poligono_declarado', 'coincidencia', 'acuerdo_sobrevivencia',
         ]
 
     def get_poligono(self, diagnostico):
@@ -221,6 +222,15 @@ class DiagnosticoTecnicoSerializer(serializers.ModelSerializer):
                 'hectareas': plantas['hectareas'], 'minimo': plantas['minimo'], 'maximo': plantas['maximo']}
 
 
+class VisitaProgramadaSerializer(serializers.ModelSerializer):
+    """Plantaciones · Cita de la visita técnica. POST /api/diagnosticos/programar/"""
+    solicitud = serializers.PrimaryKeyRelatedField(queryset=Solicitud.objects.all())  # sin "ya existe": se reprograma
+
+    class Meta:
+        model = VisitaProgramada
+        fields = ['solicitud', 'fecha', 'hora', 'lugar', 'tecnico', 'programada_el']
+
+
 class RegistrarDiagnosticoSerializer(serializers.Serializer):
     """Cuerpo de POST /api/diagnosticos/registrar/ (multipart). respuestas y superficies llegan como texto JSON
     porque un formulario multipart no manda objetos."""
@@ -231,6 +241,8 @@ class RegistrarDiagnosticoSerializer(serializers.Serializer):
     tipo_vegetacion = serializers.CharField(max_length=100)
     cobertura_arborea = serializers.DecimalField(max_digits=5, decimal_places=2)
     sobrevivencia = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, allow_null=True)
+    acuerdo_sobrevivencia = serializers.FileField(
+        required=False, help_text='Plantaciones, concepto II con menos del 50%: acuerdo del Comité (PDF, RO PS 9.4.3).')
     observaciones = serializers.CharField(required=False, allow_blank=True)
     desviaciones = serializers.CharField(required=False, allow_blank=True)
     respuestas = serializers.JSONField(help_text='{"SELECCION": {"b": true, "e": true}, "PRIORIZACION": {"a": false}}')

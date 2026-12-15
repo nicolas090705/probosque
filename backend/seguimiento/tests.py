@@ -10,7 +10,7 @@ from aprobacion.models import Formalizacion
 from registro.models import Convocatoria, Programa, Solicitud
 from registro.plazos import sumar_dias_habiles
 
-from .models import Reporte, ValePlanta, mes_de, meses_de_cumplimiento, periodos_del_contrato
+from .models import ExistenciaPlanta, Reporte, ValePlanta, mes_de, meses_de_cumplimiento, periodos_del_contrato
 
 
 def pdf(nombre='archivo.pdf'):
@@ -203,7 +203,9 @@ class ValePlantaTests(BaseSeguimiento):
     programa = 'plantaciones'
 
     def emitir(self, carta=None):
-        datos = {'solicitud': self.solicitud.id, 'vivero': 'Vivero Santa Cruz', 'especies': 'Pinus greggii', 'cantidad': 1100}
+        planta, _ = ExistenciaPlanta.objects.get_or_create(
+            vivero='Vivero Santa Cruz', especie='Pinus greggii', defaults={'cantidad': 50_000})
+        datos = {'solicitud': self.solicitud.id, 'existencia': planta.id, 'cantidad': 1100}
         if carta:
             datos['carta_compromiso'] = carta
         return self.client.post('/api/vales-planta/', datos, format='multipart')
@@ -228,9 +230,8 @@ class ValePlantaTests(BaseSeguimiento):
         self.assertEqual(r.data['fecha_limite'], (self.hoy + timedelta(days=30)).isoformat())
         self.assertEqual(r.data['estado'], 'VIGENTE')
         self.assertIn('VALE_PLANTA_EMITIDO', self.eventos())
-        r = self.emitir()  # ya tiene uno vigente
-        self.assertEqual(r.status_code, 400)
-        self.assertIn('vigente', str(r.data))
+        # En Plantaciones puede haber varios vigentes, uno por especie (finanzas/tests_plantaciones_ro.py)
+        self.assertEqual(self.emitir().data['numero'], f'VP-{self.solicitud.folio}-2')
 
     def test_sin_contrato_formalizado_la_entrega_pide_carta_compromiso(self):
         vale = self.emitir().data['id']
@@ -263,11 +264,13 @@ class ValePlantaRestauracionTests(BaseSeguimiento):
     programa = 'restauracion'
 
     def test_restauracion_da_15_dias_habiles(self):
-        r = self.client.post('/api/vales-planta/', {
-            'solicitud': self.solicitud.id, 'vivero': 'Vivero Toluca', 'especies': 'Encino', 'cantidad': 500,
-        }, format='multipart')
+        datos = {'solicitud': self.solicitud.id, 'vivero': 'Vivero Toluca', 'especies': 'Encino', 'cantidad': 500}
+        r = self.client.post('/api/vales-planta/', datos, format='multipart')
         self.assertEqual(r.status_code, 201, r.data)
         self.assertEqual(r.data['fecha_limite'], sumar_dias_habiles(self.hoy, 15).isoformat())
+        r = self.client.post('/api/vales-planta/', datos, format='multipart')  # ya tiene uno vigente
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('vigente', str(r.data))
 
 
 class ManejoForestalSinVisitasDeCampoTests(BaseSeguimiento):

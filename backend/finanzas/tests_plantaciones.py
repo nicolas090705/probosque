@@ -8,7 +8,7 @@ from django.core.exceptions import ValidationError
 from registro.apoyos import ajuste_ps, calcular_apoyo_ps, plantas_ps
 from registro.models import Solicitud
 from registro.plazos import ultimo_dia_habil_de_septiembre
-from seguimiento.models import Reporte
+from seguimiento.models import ExistenciaPlanta, Reporte
 from seguimiento.tests import pdf
 
 from .models import Ministracion
@@ -69,7 +69,8 @@ class ApoyosPlantacionesTests(BaseFinanzas):
     def test_el_vale_no_ampara_mas_planta_que_la_tabla(self):
         self.solicitud.datos_programa = {'concepto': 'plantacion', 'superficie': 2, 'plantacionMaderable': 2}
         self.solicitud.save(update_fields=['datos_programa'])
-        vale = {'solicitud': self.solicitud.id, 'vivero': 'Vivero Santa Cruz', 'especies': 'Pinus greggii'}
+        planta = ExistenciaPlanta.objects.create(vivero='Vivero Santa Cruz', especie='Pinus greggii', cantidad=10_000)
+        vale = {'solicitud': self.solicitud.id, 'existencia': planta.id}
         r = self.client.post('/api/vales-planta/', {**vale, 'cantidad': 2_201}, format='multipart')
         self.assertEqual(r.status_code, 400)
         self.assertIn('máximo 2,200 plantas', str(r.data))
@@ -138,7 +139,7 @@ class VerificacionYSegundaMinistracionTests(BaseFinanzas):
         self.assertEqual(Ministracion.objects.get(pk=self.segunda).monto, Decimal('6000.00'))
 
     def test_entre_70_y_99_se_paga_la_parte_proporcional(self):
-        self.assertEqual(self.verificar(porcentaje_ejecutado='85').status_code, 201)
+        self.assertEqual(self.verificar(porcentaje_ejecutado='85', observaciones='La sequía detuvo la plantación.').status_code, 201)
         r = self.preparar(self.segunda)
         self.assertEqual(r.status_code, 200, r.data)
         # Apoyo final: 85% de $20,000 = $17,000; ya se pagaron $14,000 → la segunda es de $3,000
@@ -149,7 +150,7 @@ class VerificacionYSegundaMinistracionTests(BaseFinanzas):
 
     def test_con_70_exacto_no_hay_segunda_ministracion(self):
         self.assertEqual(ajuste_ps(20_000, 70), Decimal('14000.00'))
-        self.assertEqual(self.verificar(porcentaje_ejecutado='70').status_code, 201)
+        self.assertEqual(self.verificar(porcentaje_ejecutado='70', observaciones='La sequía detuvo la plantación.').status_code, 201)
         r = self.preparar(self.segunda)
         self.assertEqual(r.status_code, 400)
         self.assertIn('no hay segunda ministración que tramitar', str(r.data))
@@ -220,8 +221,8 @@ class EscenarioPlantacionesTests(BaseFinanzas):
         self.assertIn('Corresponde el reintegro', salida)
 
 
-class VisitaYDictamenPlantacionesTests(BaseFinanzas):
-    """HU-2.2-02 y HU-2.3-01 en Plantaciones (RO PS 10.1 c y f): visita de campo, dictamen técnico y puntaje."""
+class BaseVisitaPlantaciones(BaseFinanzas):
+    """Solicitudes de Plantaciones en dictamen y cómo registrar su visita de campo."""
     programa = 'plantaciones'
 
     def setUp(self):
@@ -242,7 +243,7 @@ class VisitaYDictamenPlantacionesTests(BaseFinanzas):
         self.assertEqual(self.client.post(f'/api/expedientes/{s.id}/aceptar/').status_code, 200)
         return s
 
-    def visita(self, s, hectareas, cuadros, respuestas=None):
+    def visita(self, s, hectareas, cuadros, respuestas=None, **extra):
         import json
 
         from aprobacion.tests_restauracion import foto, geojson
@@ -250,12 +251,18 @@ class VisitaYDictamenPlantacionesTests(BaseFinanzas):
         respuestas = respuestas or {'SELECCION': {'a': True, 'b': True, 'e': True}, 'PRIORIZACION': {'a': True, 'd': False}}
         if concepto != 'plantacion':
             respuestas['SELECCION'].setdefault('f', True)
+        if concepto == 'navideno':
+            respuestas['SELECCION'].setdefault('i', True)
         return self.client.post('/api/diagnosticos/registrar/', {
             'solicitud': s.id, 'fecha_visita': self.hoy.isoformat(), 'tecnico': 'Ing. Campo', 'zona_climatica': 'TEMPLADA',
             'tipo_vegetacion': 'Agrícola', 'cobertura_arborea': '5', 'respuestas': json.dumps(respuestas),
             'superficies': json.dumps({concepto: hectareas}), 'archivo_poligono': geojson(*cuadros), 'fotos': [foto()],
-            'desviaciones': 'Se midió menos superficie apta.',
+            'desviaciones': 'Se midió menos superficie apta.', **extra,
         }, format='multipart')
+
+
+class VisitaYDictamenPlantacionesTests(BaseVisitaPlantaciones):
+    """HU-2.2-02 y HU-2.3-01 en Plantaciones (RO PS 10.1 c y f): visita de campo, dictamen técnico y puntaje."""
 
     def tecnico(self, s, resultado='FAVORABLE', **priorizacion):
         evaluacion = {'SELECCION': {'g': True},

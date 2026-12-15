@@ -37,6 +37,10 @@ TABLAS = {
             ('e', 'El área no fue afectada por incendios en la temporada inmediata anterior (inelegibles, VII)', CAMPO, None),
             ('f', 'La plantación a mantener existe en el predio y corresponde a lo declarado (7.2, conceptos II y III)',
              CAMPO, [PS_MANTENIMIENTO, PS_NAVIDENO]),
+            ('h', 'La sobrevivencia medida en campo es de 50% o más, o el Comité aprobó el apoyo porque la baja no fue '
+                  'imputable a la persona (7.2, concepto II, y 9.4.3)', SISTEMA, [PS_MANTENIMIENTO]),
+            ('i', 'La plantación navideña está en etapa de comercialización, o un siniestro (incendio, plaga, enfermedad, '
+                  'inundación, sequía) bajó su densidad (7.2, concepto III)', CAMPO, [PS_NAVIDENO]),
             ('g', 'El área no recibe pago por servicios ambientales de CONAFOR u otra instancia, salvo convenios del '
                   'Comité Técnico del FIPASAHEM (inelegibles, X)', GABINETE, None),
         ],

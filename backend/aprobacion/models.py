@@ -15,11 +15,12 @@ from django.utils import timezone
 
 from registro.apoyos import (
     CONCEPTOS_PS, PRESERVACION, PROGRAMA_MFS, PROGRAMA_PS, PROGRAMA_RHF, POLIGONO_MINIMO_RHF, RFI_DOS, RFI_UNO,
-    SUPERFICIE_MINIMA_RHF, TARIFAS_RHF, concepto_ps, hectareas_rhf_del_formulario,
+    PS_MANTENIMIENTO, SOBREVIVENCIA_MINIMA_PS, SUPERFICIE_MINIMA_RHF, TARIFAS_RHF, concepto_ps, hectareas_rhf_del_formulario,
 )
 from registro.geo import leer_poligono_subido
 from registro.models import Convocatoria, Documento, Solicitud
 from registro.plazos import sumar_dias_habiles, ultimo_dia_habil_de_septiembre
+from registro.validadores import clabe_valida
 
 from . import criterios_mfs, criterios_ps, criterios_rhf
 
@@ -66,6 +67,9 @@ class CuentaBancaria(models.Model):
         # Se acepta cualquier número (decisión del equipo): ya no se revisan los 18 dígitos ni el dígito de control
         if not (self.clabe or '').strip().isdigit():
             errores['clabe'] = 'Escribe el número de cuenta (solo números).'
+        elif self.solicitud_id and es_ps(self.solicitud) and not clabe_valida(self.clabe.strip()):
+            # Plantaciones sí la valida (necesidad 33 del programa: evitar pagos rechazados)
+            errores['clabe'] = 'La CLABE debe tener 18 dígitos y un dígito de control válido. Cópiala de tu estado de cuenta.'
         if self.estado_cuenta and not self.estado_cuenta.name.lower().endswith(self.FORMATOS_ESTADO_CUENTA):
             errores['estado_cuenta'] = 'El estado de cuenta debe ser PDF, JPG o PNG.'
         if self.solicitud_id and pide_cuenta_mancomunada(self.solicitud):
@@ -242,7 +246,9 @@ class DiagnosticoTecnico(models.Model):
     tipo_vegetacion = models.CharField(max_length=100)  # RO 7.2.1.2 b): la planta se da según el tipo de vegetación
     cobertura_arborea = models.DecimalField(max_digits=5, decimal_places=2, help_text='Porcentaje (0 a 100).')
     sobrevivencia = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True,
-                                        help_text='Solo Preservación: porcentaje de sobrevivencia (0 a 100).')
+                                        help_text='Preservación (RHF) y concepto II (PS): porcentaje de sobrevivencia (0 a 100).')
+    # Plantaciones, concepto II con menos del 50%: acuerdo del Comité que aprueba el apoyo (RO PS 9.4.3)
+    acuerdo_sobrevivencia = models.FileField(upload_to='diagnosticos/acuerdos/%Y/', blank=True)
     # Levantamiento de la poligonal en campo (KML, KMZ, GeoJSON o Shapefile .zip). PostGIS guarda la geometría.
     archivo_poligono = models.FileField(upload_to='diagnosticos/poligonos/%Y/')
     poligono = models.MultiPolygonField(srid=4326, editable=False)
@@ -335,6 +341,8 @@ class DiagnosticoTecnico(models.Model):
         resultado['SELECCION']['c'] = bool(conceptos) and all(
             criterios_ps.superficie_en_rango(c, ha) for c, ha in conceptos.items())
         resultado['SELECCION']['d'] = partes > 0 and (maximo is None or partes <= maximo)
+        resultado['SELECCION']['h'] = bool(self.acuerdo_sobrevivencia) or (
+            self.sobrevivencia is not None and self.sobrevivencia >= SOBREVIVENCIA_MINIMA_PS)
         aplican = {clave: {c[0] for c in criterios_ps.criterios_que_aplican(clave, list(conceptos))}
                    for clave in criterios_ps.TABLAS_TECNICAS}
         return {clave: {i: v for i, v in valores.items() if i in aplican[clave]} for clave, valores in resultado.items()}
@@ -377,6 +385,37 @@ class DiagnosticoTecnico(models.Model):
         motivos += criterios.incumplidos('SELECCION', respuestas, conceptos)
         self.motivos = motivos
         self.resultado = self.Resultado.NO_FACTIBLE if motivos else self.Resultado.FACTIBLE
+
+
+class VisitaProgramada(models.Model):
+    """Plantaciones · Cita de la visita técnica al predio (necesidad 11; RO PS 8.1.7: la persona acude a la visita
+    para delimitar el polígono). Una por solicitud: si cambia la fecha se reprograma y se vuelve a avisar."""
+    solicitud = models.OneToOneField(Solicitud, on_delete=models.PROTECT, primary_key=True, related_name='visita_programada')
+    fecha = models.DateField()
+    hora = models.TimeField()
+    lugar = models.CharField(max_length=200, help_text='Punto de encuentro.')
+    tecnico = models.CharField(max_length=150)
+    programada_el = models.DateField(default=timezone.localdate, editable=False)
+
+    class Meta:
+        ordering = ['fecha', 'hora']
+        verbose_name = 'visita programada'
+        verbose_name_plural = 'visitas programadas'
+
+    def __str__(self):
+        return f'Visita del {self.fecha:%d/%m/%Y} · {self.solicitud}'
+
+    def clean(self):
+        if not self.solicitud_id:
+            return
+        if not es_ps(self.solicitud):
+            raise ValidationError('La agenda de visitas es del programa Plantaciones Sustentables.')
+        if self.solicitud.estado != Solicitud.Estado.EN_DICTAMEN:
+            raise ValidationError('La visita se programa cuando el expediente está completo y en dictaminación.')
+        if DiagnosticoTecnico.objects.filter(solicitud_id=self.solicitud_id).exists():
+            raise ValidationError('La visita ya se hizo: el Diagnóstico Técnico está registrado.')
+        if self.fecha and self.fecha < timezone.localdate():
+            raise ValidationError({'fecha': 'La visita se programa para hoy o una fecha posterior.'})
 
 
 class SuperficieConcepto(models.Model):
@@ -457,6 +496,12 @@ def registrar_diagnostico(solicitud, datos, superficies, fotos, archivo_poligono
                                   f'({float(diagnostico.superficie_poligono):g} ha).')
     if superficies.get(PRESERVACION, 0) > 0 and diagnostico.sobrevivencia is None:
         errores['sobrevivencia'] = 'Preservación: mide el porcentaje de sobrevivencia de la reforestación (RO 8.1.1.1 d).'
+
+    if superficies.get(PS_MANTENIMIENTO, 0) > 0 and diagnostico.sobrevivencia is None:
+        errores['sobrevivencia'] = ('Mantenimiento: mide el porcentaje de sobrevivencia de la plantación; de él depende la '
+                                    'planta que se repone (RO PS 7.2, concepto II).')
+    if diagnostico.acuerdo_sobrevivencia and not diagnostico.acuerdo_sobrevivencia.name.lower().endswith('.pdf'):
+        errores['acuerdo_sobrevivencia'] = 'El acuerdo del Comité debe ser un PDF.'
 
     # 3) Lista de verificación de campo: todo contestado
     conceptos = [c for c, ha in superficies.items() if ha > 0]
@@ -1083,6 +1128,21 @@ class Priorizacion(models.Model):
 
 # ---------- N21 · Sustitución de personas beneficiarias (RO MFS 10.2) ----------
 
+def siguiente_en_espera_ps(convocatoria, disponible):
+    """Plantaciones: la solicitud factible con más puntaje de priorización cuyo apoyo cabe en lo disponible; si
+    empatan, la que se registró primero (RO PS 8.1.2 g). None si ninguna cabe."""
+    en_espera = (Solicitud.objects.filter(convocatoria=convocatoria, estado=Solicitud.Estado.JURIDICO_FAVORABLE)
+                 .select_related('convocatoria__programa').prefetch_related('dictamenes'))
+    candidatas = []
+    for s in en_espera:
+        total = Decimal(str((s.apoyo or {}).get('total', 0)))
+        if not 0 < total <= disponible:
+            continue
+        puntaje = next((d.puntaje for d in s.dictamenes.all() if d.tipo == Dictamen.Tipo.TECNICO), None)
+        candidatas.append((-(puntaje if puntaje is not None else Decimal(-1)), s.fecha_registro, s.pk, s))
+    return min(candidatas)[3] if candidatas else None
+
+
 class Sustitucion(models.Model):
     """El Comité aprueba una sustitución:
     SEGUNDA (10.2 a): la segunda persona beneficiaria asume el programa con carta poder notariada; la solicitud,
@@ -1145,6 +1205,12 @@ class Sustitucion(models.Model):
             elif self.monto > self.liberado():
                 errores['monto'] = (f'No alcanza: la baja liberó ${self.liberado():,.2f} '
                                     f'(monto aprobado menos lo ya pagado).')
+            elif es_ps(self.sale):
+                # Necesidad 31 de Plantaciones: la reasignación respeta el orden de prelación (RO PS 8.1.2 y 10.2)
+                primera = siguiente_en_espera_ps(self.sale.convocatoria, self.liberado())
+                if primera is not None and primera.pk != self.entra_id:
+                    errores['entra'] = (f'Se respeta el orden de prelación: sigue {primera.folio}, la de mayor prioridad '
+                                        'de la lista de espera que cabe en el monto liberado (RO PS 8.1.2 y 10.2).')
             self.nueva_titular = ''
         if errores:
             raise ValidationError(errores)

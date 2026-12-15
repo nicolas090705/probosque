@@ -2,7 +2,7 @@ from rest_framework import serializers
 
 from registro.serializers import ReglasDelModeloMixin
 
-from .models import Inspeccion, Reporte, ValePlanta
+from .models import Inspeccion, Reporte, ValePlanta, ExistenciaPlanta
 
 
 class ReporteSerializer(serializers.ModelSerializer):
@@ -55,9 +55,40 @@ class ValePlantaSerializer(ReglasDelModeloMixin, serializers.ModelSerializer):
         model = ValePlanta
         fields = [
             'id', 'solicitud', 'folio', 'numero', 'vivero', 'especies', 'cantidad', 'emitido_el',
-            'fecha_limite', 'estado', 'carta_compromiso', 'entregado_el',
+            'fecha_limite', 'estado', 'carta_compromiso', 'entregado_el', 'existencia',
         ]
         read_only_fields = ['numero', 'emitido_el', 'entregado_el']
+        # Con existencia (Plantaciones) el vivero y la especie salen del inventario; sin ella son obligatorios
+        extra_kwargs = {'vivero': {'required': False}, 'especies': {'required': False}}
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        faltan = {c: ['Este campo es requerido.'] for c in ('vivero', 'especies')
+                  if not attrs.get('existencia') and not attrs.get(c)}
+        if faltan:
+            raise serializers.ValidationError(faltan)
+        return attrs
+
+
+class ExistenciaPlantaSerializer(serializers.ModelSerializer):
+    """Plantaciones · Inventario del vivero: lo que entró y lo que queda disponible para vales."""
+    disponible = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = ExistenciaPlanta
+        fields = ['id', 'vivero', 'especie', 'cantidad', 'disponible', 'actualizada_el']
+
+
+class MovimientoPlantaSerializer(serializers.Serializer):
+    """Cuerpo de POST /api/existencias-planta/. Una cantidad negativa es una merma."""
+    vivero = serializers.CharField(max_length=150)
+    especie = serializers.CharField(max_length=150)
+    cantidad = serializers.IntegerField(min_value=-1_000_000, max_value=1_000_000)
+
+    def validate_cantidad(self, valor):
+        if valor == 0:
+            raise serializers.ValidationError('Escribe cuántas piezas entran (o salen por merma, con signo menos).')
+        return valor
 
 
 class EntregaPlantaSerializer(serializers.Serializer):

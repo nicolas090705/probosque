@@ -108,6 +108,9 @@ class Ministracion(models.Model):
     comprobante = models.FileField(upload_to='pagos/%Y/', blank=True)  # copia del cheque o comprobante (PDF)
     # HU-4.1-04: la Ventanilla avisó a la persona beneficiaria
     notificada_el = models.DateField(null=True, blank=True)
+    # Plantaciones: el cheque es excepcional; lleva la causa y el visto bueno de la Dirección (RO PS 7.1)
+    justificacion_cheque = models.TextField(blank=True)
+    visto_bueno_cheque = models.FileField(upload_to='pagos/vistos-buenos/%Y/', blank=True)
 
     class Meta:
         ordering = ['solicitud_id', 'numero']
@@ -176,6 +179,13 @@ class Ministracion(models.Model):
         elif (self.forma_pago == self.FormaPago.TRANSFERENCIA
               and not CuentaBancaria.objects.filter(solicitud_id=self.solicitud_id).exists()):
             errores['forma_pago'] = 'La persona no tiene datos bancarios: no se puede depositar.'
+        if self.forma_pago == self.FormaPago.CHEQUE and self.solicitud.convocatoria.programa.clave == PROGRAMA_PS:
+            if not self.justificacion_cheque.strip():
+                errores['justificacion_cheque'] = ('En Plantaciones se paga por transferencia; el cheque es excepcional: '
+                                                   'escribe la causa justificada (RO PS 7.1).')
+            if not self.visto_bueno_cheque or not es_pdf(self.visto_bueno_cheque):
+                errores['visto_bueno_cheque'] = ('Adjunta en PDF el visto bueno del titular de la Dirección de Restauración '
+                                                 'y Fomento Forestal (RO PS 7.1).')
         if self.importe is None:
             errores['importe'] = 'Captura el importe pagado.'
         elif self.importe != self.monto:
@@ -322,9 +332,9 @@ def asignar_esquema(solicitud, clave):
     if formalizacion_de(solicitud) is None:
         raise ValidationError('Primero se formaliza el contrato de adhesión (HU-2.8-01): el pago empieza después de la firma.')
     if solicitud.convocatoria.programa.clave == PROGRAMA_PS and solicitud.monto_aprobado == 0:
-        # RO PS 7.2, concepto III: "No se otorgará recurso económico"; solo planta y acompañamiento técnico
-        raise ValidationError('El Mantenimiento de Plantaciones Navideñas no recibe recurso económico (RO PS 7.2, '
-                              'concepto III): no hay ministraciones que asignar; el apoyo es la planta.')
+        # RO PS 7.2: el concepto III nunca lleva recurso; el II tampoco cuando no hubo disponibilidad presupuestal
+        raise ValidationError('Este apoyo no recibe recurso económico (RO PS 7.2, concepto III, o concepto II sin '
+                              'presupuesto): no hay ministraciones que asignar; el apoyo es la planta.')
     esquema = next((e for e in esquemas_de(solicitud) if e['clave'] == clave), None)
     if esquema is None:
         raise ValidationError({'esquema': 'Ese esquema no aplica a este programa.'})
@@ -414,12 +424,16 @@ class Reintegro(models.Model):
         PAGO_DE_MAS = 'PAGO_DE_MAS', 'Pago distinto al asignado (depositado de más)'
         CAMBIO_USO_SUELO = 'CAMBIO_USO_SUELO', 'Cambio de uso de suelo no reportado'
         DESISTIMIENTO = 'DESISTIMIENTO', 'Desistimiento después de recibir el apoyo'
+        PLANTA_SIN_PLANTAR = 'PLANTA_SIN_PLANTAR', 'Planta entregada que no se estableció (RO PS 8.1.9 c)'
         OTRA = 'OTRA', 'Otra que determine la instancia normativa'
 
     solicitud = models.ForeignKey(Solicitud, on_delete=models.PROTECT, related_name='reintegros')
     causa = models.CharField(max_length=20, choices=Causa.choices)
     motivo = models.TextField()  # explicación para la persona beneficiaria
     importe = models.DecimalField(max_digits=12, decimal_places=2)
+    # Planta no establecida: piezas × precio de venta oficial o costo de producción (RO PS 8.1.9 c, inciso d)
+    plantas_no_establecidas = models.PositiveIntegerField(null=True, blank=True)
+    precio_planta = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
     # Cuenta de PROBOSQUE donde se devuelve el dinero
     banco = models.CharField(max_length=100)
     clabe = models.CharField(max_length=18)
@@ -450,14 +464,15 @@ class Reintegro(models.Model):
         if not self.solicitud_id:
             return
         pagado = total_pagado(self.solicitud)
-        if pagado <= 0:
+        por_planta = self.causa == self.Causa.PLANTA_SIN_PLANTAR
+        if not por_planta and pagado <= 0:
             raise ValidationError('La persona todavía no recibe ningún pago: no hay nada que reintegrar.')
-        errores = {}
+        errores = self._revisar_planta() if por_planta else {}
         if not (self.motivo or '').strip():
             errores['motivo'] = 'Explica el motivo del reintegro.'
         if self.importe is None or self.importe <= 0:
             errores['importe'] = 'El importe debe ser mayor que cero.'
-        elif self.importe > pagado:
+        elif not por_planta and self.importe > pagado:
             errores['importe'] = f'El importe no puede ser mayor que lo pagado (${pagado:,.2f}).'
         if not clabe_valida(self.clabe or ''):
             errores['clabe'] = 'La CLABE de PROBOSQUE debe tener 18 dígitos y un dígito de control válido.'
@@ -468,6 +483,22 @@ class Reintegro(models.Model):
         if errores:
             raise ValidationError(errores)
 
+    def _revisar_planta(self):
+        """Reintegro del valor de la planta no establecida: solo Plantaciones y solo la que sí se le entregó."""
+        if self.solicitud.convocatoria.programa.clave != PROGRAMA_PS:
+            return {'causa': 'El reintegro por planta no establecida es de Plantaciones Sustentables (RO PS 8.1.9 c).'}
+        entregadas = sum(v.cantidad for v in self.solicitud.vales_planta.filter(entregado_el__isnull=False))
+        errores = {}
+        if not self.plantas_no_establecidas:
+            errores['plantas_no_establecidas'] = 'Escribe cuántas plantas no se establecieron.'
+        elif self.plantas_no_establecidas > entregadas:
+            errores['plantas_no_establecidas'] = f'Solo se le entregaron {entregadas:,} plantas.'
+        if not self.precio_planta or self.precio_planta <= 0:
+            errores['precio_planta'] = 'Escribe el precio de venta oficial o el costo de producción por planta.'
+        return errores
+
+    def importe_por_planta(self):
+        return ((self.plantas_no_establecidas or 0) * (self.precio_planta or Decimal(0))).quantize(Decimal('0.01'))
 
     @property
     def situacion(self):
@@ -644,6 +675,12 @@ class Sancion(models.Model):
             if (self.tipo == self.Tipo.SUSPENSION
                     and self.solicitud.sanciones.filter(tipo=self.Tipo.SUSPENSION, levantada_el__isnull=True).exists()):
                 raise ValidationError('La persona ya tiene una suspensión vigente. Levántala o da de baja.')
+            if (self.tipo == self.Tipo.BAJA and self.causa == self.Causa.SIN_FIRMA
+                    and self.solicitud.convocatoria.programa.clave == PROGRAMA_PS):
+                limite = self.solicitud.fecha_limite_firma
+                if limite is not None and timezone.localdate() <= limite:
+                    errores['causa'] = (f'Todavía está en plazo para firmar: vence el {limite:%d/%m/%Y} '
+                                        '(10 días hábiles, RO PS 8.1.9 b, inciso d).')
         if not (self.motivo or '').strip():
             errores['motivo'] = 'Escribe el motivo que se le informará a la persona.'
         if self.fecha and self.fecha > timezone.localdate():

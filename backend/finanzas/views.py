@@ -179,6 +179,8 @@ class ReintegroViewSet(viewsets.GenericViewSet, mixins.ListModelMixin):
         reintegro = Reintegro(solicitud=solicitud, **d)
         reintegro.motivo = reintegro.motivo.strip()
         reintegro.clabe = reintegro.clabe.strip()
+        if reintegro.causa == Reintegro.Causa.PLANTA_SIN_PLANTAR:
+            reintegro.importe = reintegro.importe_por_planta()
         validar(reintegro)
         if not soportes:
             raise ValidationError({'soportes': ['Adjunta al menos un soporte (por ejemplo, el acuerdo del Comité).']})

@@ -7,9 +7,12 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from .models import Inspeccion, Reporte, SoporteReporte, ValePlanta, formalizacion_de, tipos_de_reporte
+from .models import (
+    ExistenciaPlanta, Inspeccion, Reporte, SoporteReporte, ValePlanta, formalizacion_de, tipos_de_reporte,
+)
 from .serializers import (
-    EntregaPlantaSerializer, EnviarReporteSerializer, InspeccionSerializer, ReporteSerializer, ValePlantaSerializer,
+    EntregaPlantaSerializer, EnviarReporteSerializer, ExistenciaPlantaSerializer, InspeccionSerializer,
+    MovimientoPlantaSerializer, ReporteSerializer, ValePlantaSerializer,
 )
 
 
@@ -107,10 +110,38 @@ class InspeccionViewSet(viewsets.ModelViewSet):
                 f'septiembre (venció el {limite:%d/%m/%Y}; RO PS 7.2, criterio general 6).')
 
 
+class ExistenciaPlantaViewSet(viewsets.ModelViewSet):
+    """Plantaciones · Inventario de planta por vivero y especie (necesidad 37).
+      GET  /api/existencias-planta/
+      POST /api/existencias-planta/   {vivero, especie, cantidad}: entrada (+) o merma (-); si ya existe, se suma"""
+
+    queryset = ExistenciaPlanta.objects.all()
+    serializer_class = ExistenciaPlantaSerializer
+    http_method_names = ['get', 'post', 'head', 'options']
+
+    @extend_schema(request=MovimientoPlantaSerializer, responses=ExistenciaPlantaSerializer)
+    def create(self, request):
+        datos = MovimientoPlantaSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        d = datos.validated_data
+        with transaction.atomic():
+            existencia = (ExistenciaPlanta.objects.select_for_update()
+                          .filter(vivero__iexact=d['vivero'], especie__iexact=d['especie']).first()
+                          or ExistenciaPlanta(vivero=d['vivero'], especie=d['especie'], cantidad=0))
+            comprometida = existencia.comprometida() if existencia.pk else 0
+            if existencia.cantidad + d['cantidad'] < comprometida:
+                raise ValidationError({'cantidad': [
+                    f'No se pueden restar tantas piezas: hay {existencia.cantidad:,} y {comprometida:,} ya están en vales.']})
+            existencia.cantidad += d['cantidad']
+            existencia.save()
+        return Response(self.get_serializer(existencia).data, status=201)
+
+
 class ValePlantaViewSet(viewsets.ModelViewSet):
     """HU-3.3-01 · Vale de salida y entrega de planta.
       GET  /api/vales-planta/?solicitud=<id>
       POST /api/vales-planta/                  multipart {solicitud, vivero, especies, cantidad, carta_compromiso?}
+                                               en Plantaciones, {existencia} en lugar de vivero y especies
       POST /api/vales-planta/<id>/entregar/    multipart {entregado_el, carta_compromiso?}"""
 
     queryset = ValePlanta.objects.select_related('solicitud__convocatoria__programa')
@@ -120,6 +151,12 @@ class ValePlantaViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         with transaction.atomic():
+            existencia = serializer.validated_data.get('existencia')
+            if existencia is not None:
+                # Se aparta la fila: dos vales a la vez no pueden tomar la misma planta
+                actual = ExistenciaPlanta.objects.select_for_update().get(pk=existencia.pk)
+                if serializer.validated_data['cantidad'] > actual.disponible:
+                    raise ValidationError({'cantidad': [f'Solo quedan {actual.disponible:,} piezas disponibles.']})
             vale = serializer.save()
             vale.solicitud.anotar(
                 f'Se emitió el vale de salida de planta {vale.numero} ({vale.cantidad} plantas, {vale.vivero}). '

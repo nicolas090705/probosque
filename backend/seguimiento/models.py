@@ -10,7 +10,7 @@ from django.db import models
 from django.utils import timezone
 
 from aprobacion.models import Formalizacion
-from registro.apoyos import MINIMO_EJECUCION_PS, PROGRAMA_MFS, PROGRAMA_PS
+from registro.apoyos import MINIMO_EJECUCION_PS, PROGRAMA_MFS, PROGRAMA_PS, PS_PLANTACION
 from registro.models import Solicitud
 from registro.plazos import sumar_dias_habiles, ultimo_dia_habil_de_septiembre
 
@@ -289,6 +289,10 @@ class Inspeccion(models.Model):
             errores['porcentaje_ejecutado'] = 'El porcentaje ejecutado va de 0 a 100.'
         if self.planta_distribuida is None:
             errores['planta_distribuida'] = 'Indica si la planta se distribuyó en el total de la superficie asignada.'
+        if (not errores and self.resultado == self.Resultado.CUMPLE
+                and MINIMO_EJECUCION_PS <= self.porcentaje_ejecutado < 100 and not (self.observaciones or '').strip()):
+            errores['observaciones'] = ('Escribe la justificación de la persona beneficiaria: solo se acepta el ajuste si explica '
+                                        'por qué no concluyó las actividades (RO 7.2, criterio general 10).')
         if errores or self.resultado != self.Resultado.CUMPLE:
             return errores
         if self.porcentaje_ejecutado < MINIMO_EJECUCION_PS:
@@ -315,6 +319,34 @@ PLAZO_RECOLECCION = {
 }
 
 
+class ExistenciaPlanta(models.Model):
+    """Plantaciones · Inventario de planta por vivero y especie (necesidad 37; RO PS 7.2, criterio general 8: la
+    planta se asigna conforme a la disponibilidad de los viveros). Los vales vigentes apartan planta y los
+    entregados la descuentan; la de un vale vencido vuelve a estar disponible."""
+    vivero = models.CharField(max_length=150)
+    especie = models.CharField(max_length=150)
+    cantidad = models.PositiveIntegerField(help_text='Piezas que han entrado al vivero, menos mermas.')
+    actualizada_el = models.DateField(auto_now=True)
+
+    class Meta:
+        ordering = ['vivero', 'especie']
+        constraints = [models.UniqueConstraint(fields=['vivero', 'especie'], name='una_existencia_por_especie')]
+        verbose_name = 'existencia de planta'
+        verbose_name_plural = 'existencias de planta'
+
+    def __str__(self):
+        return f'{self.especie} · {self.vivero}'
+
+    def comprometida(self, sin=None):
+        """Piezas apartadas o entregadas con vales (sin contar el vale "sin")."""
+        return sum(v.cantidad for v in self.vales.select_related('solicitud__convocatoria__programa')
+                   if v.pk != sin and v.estado != 'VENCIDO')
+
+    @property
+    def disponible(self):
+        return max(0, self.cantidad - self.comprometida())
+
+
 class ValePlanta(models.Model):
     """Vale de salida de planta: acredita la donación de planta del concepto aprobado. La persona beneficiaria
     la recoge en el vivero dentro del plazo; si el vale vence sin entrega, se emite uno nuevo.
@@ -325,6 +357,8 @@ class ValePlanta(models.Model):
     vivero = models.CharField(max_length=150)
     especies = models.CharField(max_length=250)
     cantidad = models.PositiveIntegerField(help_text='Número de plantas.')
+    # Plantaciones: de qué existencia del vivero sale la planta (de ahí se toman el vivero y la especie)
+    existencia = models.ForeignKey(ExistenciaPlanta, on_delete=models.PROTECT, null=True, blank=True, related_name='vales')
     emitido_el = models.DateField(default=timezone.localdate, editable=False)
     carta_compromiso = models.FileField(upload_to='planta/cartas/%Y/', blank=True)
     entregado_el = models.DateField(null=True, blank=True)
@@ -359,7 +393,8 @@ class ValePlanta(models.Model):
             raise ValidationError('Este programa no entrega planta.')
         if solicitud.estado != Solicitud.Estado.BENEFICIARIO:
             raise ValidationError('El vale se emite a personas beneficiarias (aprobadas por el Comité).')
-        if self._state.adding:
+        # En Plantaciones puede haber varios vales vigentes, uno por especie: el tope de planta los suma a todos
+        if self._state.adding and solicitud.convocatoria.programa.clave != PROGRAMA_PS:
             vigente = [v.numero for v in solicitud.vales_planta.all() if v.estado == 'VIGENTE']
             if vigente:
                 raise ValidationError(f'La solicitud ya tiene el vale {vigente[0]} vigente; espera a que se entregue o venza.')
@@ -413,19 +448,46 @@ class ValePlanta(models.Model):
         """Plantaciones: los vales no pueden amparar más planta que la de la tabla "Apoyos por hectárea"
         (RO PS 7.2): 1,100 piezas por ha en maderables, hasta 2,500 en navideños y no maderables, y hasta
         1,250 de reposición en los conceptos de mantenimiento. Regresa {campo: error} o {}."""
+        if self.entregado_el:
+            return {}  # al registrar la entrega ya no cambia lo que ampara el vale
+        if self.existencia_id is None:
+            return {'existencia': 'Elige la planta del inventario del vivero (RO 7.2, criterio general 8).'}
+        self.vivero, self.especies = self.existencia.vivero, self.existencia.especie
+        if self.especie_prohibida():
+            return {'existencia': 'El predio está en un Área Natural Protegida: ahí no se puede establecer Pinus patula '
+                                  '(pino triste) con el concepto I (RO 7.2).'}
+        hay = self.existencia.cantidad - self.existencia.comprometida(sin=self.pk)
+        if self.cantidad > hay:
+            return {'cantidad': f'El vivero {self.vivero} solo tiene {max(0, hay):,} piezas disponibles de {self.especies}.'}
         planta = self.solicitud.planta
         if planta is None:
             return {}  # solicitud anterior a la regla del concepto: no se puede saber, no se bloquea
-        otras = sum(v.cantidad for v in self.solicitud.vales_planta.exclude(pk=self.pk) if v.estado != 'VENCIDO')
+        # También cuentan los vencidos: pasados los 30 días se pierde la planta asignada (RO 8.1.7, necesidad 38)
+        otras = sum(v.cantidad for v in self.solicitud.vales_planta.exclude(pk=self.pk))
         if otras + self.cantidad > planta['maximo']:
             disponibles = max(0, planta['maximo'] - otras)
             return {'cantidad': (
                 f'A esta solicitud le corresponden como máximo {planta["maximo"]:,} plantas (RO 7.2, apoyos por hectárea). '
-                f'Otros vales ya amparan {otras:,}: este puede amparar hasta {disponibles:,}.'
+                f'Otros vales ya amparan {otras:,}, incluidos los vencidos, que se pierden a los 30 días (RO 8.1.7): '
+                f'este puede amparar hasta {disponibles:,}.'
             )}
         return {}
+
+    def especie_prohibida(self):
+        """RO PS 7.2, concepto I: en Áreas Naturales Protegidas de carácter federal no se establece Pinus patula.
+        La capa ANP del SIG no distingue federales de estatales: se cargan solo las federales (por definir)."""
+        from aprobacion.models import ZonaEspecial, zonas_de  # aquí adentro: aprobacion importa registro
+        especie = self.especies.lower()
+        if 'patula' not in especie and 'pino triste' not in especie:
+            return False
+        solicitud = self.solicitud
+        if (solicitud.datos_programa or {}).get('concepto') != PS_PLANTACION or not solicitud.poligono:
+            return False
+        return any(z['tipo'] == ZonaEspecial.Tipo.ANP for z in zonas_de(solicitud.poligono))
 
     def save(self, *args, **kwargs):
         if not self.numero:
             self.numero = f'VP-{self.solicitud.folio}-{self.solicitud.vales_planta.count() + 1}'
+        if self.existencia_id:
+            self.vivero, self.especies = self.existencia.vivero, self.existencia.especie
         super().save(*args, **kwargs)

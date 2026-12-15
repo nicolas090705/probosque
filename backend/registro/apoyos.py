@@ -266,6 +266,9 @@ PLANTA_NO_MADERABLE = (800, 2_500)     # inciso d: agave y otros
 # Las dos dan el mismo tope: la mitad de la densidad más alta (2,500). Por definir con PROBOSQUE: si las 1,250
 # piezas del concepto III son por hectárea (así está el encabezado de la tabla) o por solicitud.
 PLANTA_REPOSICION = (0, 1_250)
+# Concepto II: "con una sobrevivencia mínima del 50%" y "reposición con base en la sobrevivencia obtenida en campo"
+SOBREVIVENCIA_MINIMA_PS = Decimal('50')
+DENSIDAD_MAXIMA_PS = 2_500
 
 # Campos del formulario con las hectáreas por tipo de plantación (concepto I, criterio general 3 del 7.2).
 # La RO solo distingue tres densidades; lo que no es maderable ni navideño usa el rango de "no maderables".
@@ -348,11 +351,14 @@ def datos_ps_verificados(datos, verificada):
     return ajustados
 
 
-def calcular_apoyo_ps(datos):
+def calcular_apoyo_ps(datos, solo_planta=False):
     """Monto de Plantaciones con el mismo formato que calcular_apoyo_mfs. El concepto III da total 0:
-    solo recibe planta y acompañamiento técnico (RO 7.2 III)."""
+    solo recibe planta y acompañamiento técnico (RO 7.2 III). solo_planta: concepto II aprobado sin recurso
+    porque no hubo presupuesto (RO 7.2 II: "únicamente se apoyará con donación de planta")."""
     clave, superficie = concepto_ps(datos)
     numero, nombre, tarifa, _, _ = CONCEPTOS_PS[clave]
+    if solo_planta:
+        tarifa = 0
     total = (superficie * tarifa).quantize(Decimal('0.01'))
     primera = (total * PRIMERA_PS).quantize(Decimal('0.01'))
     detalle = f'{float(superficie):g} ha × ${tarifa:,}' if tarifa else f'{float(superficie):g} ha, sin recurso económico'
@@ -368,7 +374,9 @@ def calcular_apoyo_ps(datos):
 def plantas_ps(datos):
     """Piezas de planta que corresponden a la solicitud según la tabla del 7.2:
     {'minimo', 'maximo', 'detalle': [{'tipo', 'hectareas', 'por_ha': (min, max), 'minimo', 'maximo'}]}.
-    Si en el concepto I no se desglosaron los tipos, toda la superficie usa el rango más amplio (800 a 2,500)."""
+    Si en el concepto I no se desglosaron los tipos, toda la superficie usa el rango más amplio (800 a 2,500).
+    Concepto II: con la sobrevivencia medida en campo se repone solo la planta muerta (80% vivo → 500 por ha),
+    sin pasar del 50% de la densidad."""
     clave, superficie = concepto_ps(datos)
     if clave == PS_PLANTACION:
         partes = [(TIPOS_PLANTACION_PS[c][0], ha, TIPOS_PLANTACION_PS[c][1]) for c, ha in hectareas_por_tipo_ps(datos).items()]
@@ -376,7 +384,11 @@ def plantas_ps(datos):
         if sin_tipo > 0:
             partes.append(('Sin tipo definido', sin_tipo, PLANTA_NO_MADERABLE))
     else:
-        partes = [('Reposición de planta', superficie, PLANTA_REPOSICION)]
+        por_ha = PLANTA_REPOSICION
+        if clave == PS_MANTENIMIENTO and datos.get('sobrevivencia') is not None:
+            muerta = int(DENSIDAD_MAXIMA_PS * (100 - Decimal(str(datos['sobrevivencia']))) / 100)
+            por_ha = (0, min(PLANTA_REPOSICION[1], max(0, muerta)))
+        partes = [('Reposición de planta', superficie, por_ha)]
     detalle = [
         {'tipo': tipo, 'hectareas': float(round(ha, 2)), 'por_ha': por_ha,
          'minimo': int(ha * por_ha[0]), 'maximo': int(ha * por_ha[1])}
